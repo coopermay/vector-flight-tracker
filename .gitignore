@@ -1,0 +1,4 @@
+# holds the Cloudflare tunnel token: never commit it
+.env
+.claude/
+.DS_Store

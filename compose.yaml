@@ -1,0 +1,19 @@
+# docker compose up -d --build
+services:
+  vector:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8787:8787"  # also open on your home network at http://<homelab-ip>:8787
+
+  # Public link through a Cloudflare Tunnel: no ports opened on your router. It only starts when .env (next to this
+  # file) contains COMPOSE_PROFILES=public and TUNNEL_TOKEN=... (see README).
+  tunnel:
+    image: cloudflare/cloudflared:2025.4.0
+    profiles: [public]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on:
+      - vector
