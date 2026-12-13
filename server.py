@@ -4,9 +4,6 @@
 import http.server, subprocess, re, os, functools, threading, time, collections
 
 HOST, PORT = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", "8787"))
-# The one other website allowed to read this server's data, e.g. https://coopermay.github.io for the GitHub Pages copy.
-# Unset: only pages served by this server itself can use the data (browsers block everyone else).
-ALLOW_ORIGIN = os.environ.get("ALLOW_ORIGIN", "")
 CALLSIGN = re.compile(r"^/api/v2/callsign/([A-Z0-9]{1,8})$")
 POINT = re.compile(r"^/api/v2/point/(-?[\d.]+)/(-?[\d.]+)/(\d{1,3})$")
 WX = re.compile(r"^/wx/([A-Z0-9]{3,4})$")  # airport weather (METAR) from aviationweather.gov
@@ -76,12 +73,6 @@ class H(http.server.SimpleHTTPRequestHandler):
     def do_HEAD(self):
         # without this, HEAD falls through to the stock handler and confirms that any file in the folder exists (and its size)
         return super().do_HEAD() if self.path.split("?")[0] in PAGES else self.send_error(404)
-
-    def end_headers(self):
-        # on every data response, errors too: the page must be able to read a 429 to know it should slow down
-        if ALLOW_ORIGIN and self.path.startswith(("/api/", "/wx/")):
-            self.send_header("Access-Control-Allow-Origin", ALLOW_ORIGIN)
-        super().end_headers()
 
     def reply(self, body):
         self.send_response(200)

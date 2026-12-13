@@ -5,8 +5,6 @@ services:
     restart: unless-stopped
     ports:
       - "8787:8787"  # also open on your home network at http://<homelab-ip>:8787
-    environment:
-      ALLOW_ORIGIN: https://coopermay.github.io  # lets the GitHub Pages copy of the page read this server's data
 
   # Public link through a Cloudflare Tunnel: no ports opened on your router. It only starts when .env (next to this
   # file) contains COMPOSE_PROFILES=public and TUNNEL_TOKEN=... (see README).

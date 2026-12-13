@@ -715,11 +715,7 @@ function paintPlane(cs) {
 }
 
 /* =========================================================== data */
-// Where the data server (server.py) is. Served by server.py itself (localhost, Docker): the same address as this page.
-// On GitHub Pages there is no server, so the page asks the homelab's public address instead.
-const HOMELAB = ""; // the homelab's public https address, e.g. "https://homelab.your-tailnet.ts.net" (no trailing slash)
-const DATA = location.hostname.endsWith("github.io") ? HOMELAB : "";
-const api = path => path === "callsign/SANTA" ? Promise.resolve({ ac: [santa()] }) : fetch(DATA + "/api/v2/" + path).catch(() => { throw Error("can't reach the flight data server"); }).then(r => {
+const api = path => path === "callsign/SANTA" ? Promise.resolve({ ac: [santa()] }) : fetch("/api/v2/" + path).catch(() => { throw Error("server.py isn't running"); }).then(r => {
   if (r.status === 429) throw Object.assign(Error("the flight data service is busy; slowing down"), { rateLimited: true });
   if (!r.ok) throw Error(`flight data server answered ${r.status}`);
   return r.json();
@@ -953,7 +949,7 @@ function flapTick() {
 /* weather at destination: live METAR via the local proxy */
 async function loadWx(icao) {
   try {
-    const [m] = await fetch(`${DATA}/wx/${icao}`).then(r => r.ok ? r.json() : []);
+    const [m] = await fetch(`/wx/${icao}`).then(r => r.ok ? r.json() : []);
     if (!m) throw Error("no report");
     const f = Math.round(m.temp * 9 / 5 + 32), cover = { FEW: "few clouds", SCT: "scattered clouds", BKN: "broken clouds", OVC: "overcast", CLR: "clear skies", SKC: "clear skies", CAVOK: "clear skies" };
     const cl = (m.clouds || []).find(c => ["BKN", "OVC"].includes(c.cover)) || (m.clouds || [])[0];
