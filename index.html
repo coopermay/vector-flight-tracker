@@ -1371,7 +1371,7 @@ function setCam(mode) {
     S.view = { zoom: map.getZoom(), pitch: map.getPitch(), yaw: angDiff(baseBearing(mode), map.getBearing()) };
     S.viewT = { ...FOLLOW[mode], yaw: 0 };
     if (mode === "cockpit") S.view = { ...S.viewT }; // its pitch means look-down angle, so don't ease from the map's pitch
-    S.cc = { lng: c.lng, lat: c.lat, elev: map.getCenterElevation?.() ?? 0 };
+    S.cc = { lng: c.lng, lat: c.lat };
     return;
   }
   if (mode !== "overview") return;
@@ -1443,9 +1443,17 @@ function frame(t) {
       const eye = Math.max(30, S.disp.alt * .3048 * S.vscale) + 25, ahead = move(S.disp, S.hdg + S.view.yaw, eye / Math.tan(rad(S.view.pitch)) / 1852);
       map.jumpTo(map.calculateCameraOptionsFromTo([S.disp.lon, S.disp.lat], eye, [ahead.lon, ahead.lat], 0));
     } else {
-      const elev = S.cam === "top" ? 0 : S.disp.alt * .3048 * S.vscale;
-      S.cc.lng += (S.disp.lon - S.cc.lng) * ck; S.cc.lat += (S.disp.lat - S.cc.lat) * ck; S.cc.elev += (elev - S.cc.elev) * ck;
-      map.jumpTo({ center: [S.cc.lng, S.cc.lat], elevation: S.cc.elev, zoom: S.view.zoom, pitch: S.view.pitch, bearing: baseBearing(S.cam) + S.view.yaw });
+      // MapLibre picks which tiles to load around its centre, assuming that centre is on the ground. Centring on the
+      // aircraft (60-170 km up with the altitude exaggeration) left most of an overhead view unloaded. So the centre goes
+      // on the ground where the line of sight through the aircraft lands, and the zoom drops by that extra distance:
+      // the camera stays exactly where it was, but tiles now load for the ground actually in view.
+      const brg = baseBearing(S.cam) + S.view.yaw, pitch = S.view.pitch, altM = S.cam === "top" ? 0 : S.disp.alt * .3048 * S.vscale;
+      const toPlane = map.getCanvas().clientHeight / 2 / Math.tan(rad(36.87 / 2)) * 40075016.686 * Math.cos(rad(S.disp.lat)) / (512 * 2 ** S.view.zoom); // camera → aircraft, m
+      // ease the aircraft point (it moves slowly), then place the ground centre from it exactly: the ground point itself swings
+      // hundreds of km as the view turns, and easing it would leave the camera lagging off the aircraft
+      S.cc.lng += (S.disp.lon - S.cc.lng) * ck; S.cc.lat += (S.disp.lat - S.cc.lat) * ck;
+      const ground = move({ lat: S.cc.lat, lon: S.cc.lng }, brg, altM * Math.tan(rad(pitch)) / 1852);
+      map.jumpTo({ center: [ground.lon, ground.lat], elevation: 0, zoom: S.view.zoom - Math.log2(1 + altM / Math.cos(rad(pitch)) / toPlane), pitch, bearing: brg });
     }
   } else if (!S.cs && S.cam === "overview" && !REDUCED && !map.isMoving()) map.setBearing(map.getBearing() + dt * 1.5); // slow drift while idle
 
@@ -1455,7 +1463,8 @@ function frame(t) {
   while (S.con.length && t - S.con[0].t > 60000) { S.con.shift(); conNew = true; }
   // aircraft pose and size: a constant on-screen size when zoomed out, blending to its real size at airport zoom
   if (three.plane && S.disp) {
-    const z = map.getZoom(), p = toLocal(S.disp.lat, S.disp.lon, S.disp.alt), mpp = 40075016.686 * Math.cos(rad(S.disp.lat)) / (512 * 2 ** z);
+    // in chase/orbit the map's zoom is for the ground far below; the aircraft's on-screen scale is S.view.zoom
+    const z = S.cam === "chase" || S.cam === "orbit" ? S.view.zoom : map.getZoom(), p = toLocal(S.disp.lat, S.disp.lon, S.disp.alt), mpp = 40075016.686 * Math.cos(rad(S.disp.lat)) / (512 * 2 ** z);
     const px = S.cam === "chase" ? 150 : S.cam === "orbit" ? 130 : 54;
     const trueSc = (CAT_LEN[S.fix?.raw.category] ?? 40) / 47;  // real length / the model's 47 m
     const fixedSc = Math.max(trueSc, px * mpp / 47), tz = Math.min(1, Math.max(0, (z - 14) / 2.5)); // tz: 0 at zoom 14 → 1 at 16.5
