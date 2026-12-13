@@ -164,6 +164,20 @@ body.live-cam #board, body.live-cam #profile, body.live-cam .seg, body.live-cam 
 
 @media (max-width: 1100px) { .tape { display: none } }
 @media (max-height: 800px) { .sec { padding-block: 9px } } /* keeps the flight panel unscrolled on 768-800px-tall laptop screens */
+/* Explore: the tour card, centred in the space right of the flight panel, above the profile bar */
+#explore { position: fixed; z-index: 6; bottom: calc(176px + env(safe-area-inset-bottom, 0px)); left: calc(368px + (100% - 384px) / 2); transform: translateX(-50%);
+  width: min(460px, calc(100% - 420px)); display: grid; justify-items: center; gap: 8px }
+#exFull { width: 100%; background: var(--glass); border: 1px solid var(--rule); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); padding: 13px 16px 12px; display: grid; gap: 8px }
+body.live-cam #exFull, body.live-cam #exStart { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(5, 9, 17, .93) }
+.ex-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-width: 0 }
+#exTag { font: 700 11px var(--f-num); letter-spacing: .16em; text-transform: uppercase; color: var(--cyan); white-space: nowrap }
+#exWhere { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
+#exText { margin: 0; font: 15px/1.4 var(--f-ui); color: var(--text); text-wrap: pretty }
+.ex-bar { height: 2px; background: var(--rule); overflow: hidden }
+.ex-bar i { display: block; height: 100%; width: 0; background: var(--cyan) }
+.ex-btns { display: flex; gap: 8px }
+.ex-btns .btn { flex: 1 }
+#exStart { background: var(--glass); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px) }
 /* sheet handle and one-line summary: phones only */
 #sheet { display: none; width: 100%; flex-direction: column; align-items: center; gap: 5px; padding: 8px 0 4px; background: none; border: 0; color: var(--dim);
   font: 700 10px var(--f-num); letter-spacing: .14em; text-transform: uppercase; cursor: pointer }
@@ -187,6 +201,9 @@ body.live-cam #board, body.live-cam #profile, body.live-cam .seg, body.live-cam 
   .seg .lbl { display: none }
   .btn, .seg .btn { min-height: 40px; padding: 0 13px }
   #q { font-size: 16px } /* under 16px, iPhones zoom the whole page in when the box is tapped */
+  #explore { top: calc(104px + env(safe-area-inset-top, 0px)); bottom: auto; left: 8px; right: 8px; transform: none; width: auto; justify-items: end }
+  #exFull { padding: 10px 12px }
+  #exText { font-size: 14px }
 }
 @media (prefers-reduced-motion: reduce) { .prog .done, .prog .pl, #flash { transition: none } }
 </style>
@@ -310,6 +327,16 @@ body.live-cam #board, body.live-cam #profile, body.live-cam .seg, body.live-cam 
 
 <div class="tape" id="spdTape"><span class="lbl">GS kt</span><canvas></canvas></div>
 <div class="tape" id="altTape"><span class="lbl">ALT ft</span><canvas></canvas></div>
+
+<section id="explore" aria-label="Explore live flights">
+  <div id="exFull" hidden>
+    <div class="ex-head"><span id="exTag">Scanning</span><span class="lbl" id="exWhere"></span></div>
+    <p id="exText" aria-live="polite"></p>
+    <div class="ex-bar" aria-hidden="true"><i id="exBar"></i></div>
+    <div class="ex-btns"><button class="btn" id="exFollow" type="button">Follow this flight</button><button class="btn" id="exNext" type="button">Next flight</button></div>
+  </div>
+  <button class="btn" id="exStart" type="button">Explore live flights</button>
+</section>
 
 <section id="profile" aria-label="Vertical profile">
   <svg id="prof"></svg>
@@ -536,7 +563,7 @@ map.once("style.load", () => {
     map.addLayer({ id: "santa-glow", type: "circle", source: "santa", paint: { "circle-radius": 11, "circle-color": "#ff2a2a", "circle-blur": 1, "circle-opacity": .9 } });
     map.addLayer({ id: "santa", type: "symbol", source: "santa", layout: { "text-field": "SANTA · PRACTICE LAP", "text-font": ["Noto Sans Regular"], "text-size": 10, "text-offset": [0, 1.6], "text-letter-spacing": .12 },
       paint: { "text-color": "#ffd2d2", "text-halo-color": "#02040a", "text-halo-width": 1.2 } });
-    map.on("click", "santa-glow", () => track("SANTA"));
+    map.on("click", "santa-glow", () => { stopExplore(); track("SANTA"); });
   }
   map.addLayer(threeLayer);
   setRoute(null);
@@ -766,14 +793,16 @@ const POLL_MS = 3000;
 let pollMs = POLL_MS, pollTimer = null, trafficTimer = null;
 const pollLoop = cs => { pollTimer = setTimeout(async () => { await poll(); if (S.cs === cs) pollLoop(cs); }, pollMs); };
 const every = () => `every ${Math.round(pollMs / 1000)} seconds`;
-$("f").onsubmit = e => { e.preventDefault(); const v = $("q").value.trim(); if (v) track(toCallsign(v)); };
+$("f").onsubmit = e => { e.preventDefault(); const v = $("q").value.trim(); if (v) { stopExplore(); track(toCallsign(v)); } };
 
-async function track(cs) {
+// exploring: a flight Explore picked, not the user. It isn't put in the address bar or the search box, and its trail isn't saved.
+async function track(cs, exploring = false) {
   clearTimeout(pollTimer); clearInterval(trafficTimer);
   const saved = loadTrail(cs); // the path flown so far, if this flight was tracked here before a refresh
-  Object.assign(S, { cs, fix: null, disp: null, samples: saved?.samples ?? [], trailHex: saved?.hex, eta: null, con: [] });
+  Object.assign(S, { cs, fix: null, disp: null, samples: saved?.samples ?? [], trailHex: saved?.hex, eta: null, con: [], exploring });
   setTraffic([]); $("tgtCount").textContent = "—";
-  $("q").value = cs; location.hash = cs;
+  $("q").value = exploring ? "" : cs;
+  if (exploring) history.replaceState(null, "", location.pathname + location.search); else location.hash = cs;
   paintPlane(cs); $("cs").textContent = cs; $("actype").textContent = "—"; $("acreg").textContent = ""; $("scopeNote").textContent = `Tracking ${cs}`;
   setPhase("LOCATING", C.cyan, true); status("Looking up the route…"); $("etaSub").textContent = "Waiting for the first position.";
   const r = await lookupRoute(cs);
@@ -784,7 +813,7 @@ async function track(cs) {
   if (S.cs !== cs) return;
   pollLoop(cs);
   trafficTimer = setInterval(nearbyTraffic, 60000); nearbyTraffic();
-  if (S.cam === "free" || S.cam === "overview") setCam("overview"); // re-frame for the newly loaded flight
+  if (!exploring && (S.cam === "free" || S.cam === "overview")) setCam("overview"); // re-frame for the newly loaded flight
 }
 async function nearbyTraffic() {
   if (!S.fix) return;
@@ -816,7 +845,7 @@ async function poll() {
     const now = performance.now(), age = (a.seen_pos ?? a.seen ?? 0);
     const onGround = a.alt_baro === "ground";
     const fix = { hex: a.hex, lat: a.lat, lon: a.lon, alt: onGround ? 0 : (a.alt_baro ?? a.alt_geom ?? 0), gs: a.gs ?? 0, track: a.track ?? a.true_heading ?? S.hdg,
-      vr: a.baro_rate ?? a.geom_rate ?? 0, t: now - age * 1000, onGround, age, raw: a };
+      vr: a.baro_rate ?? a.geom_rate ?? 0, roll: a.roll, t: now - age * 1000, onGround, age, raw: a };
     if (S.fix) { const dt = (fix.t - S.fix.t) / 1000; if (dt > 1) S.turnRate = angDiff(S.fix.track, fix.track) / dt; }
     const first = !S.fix;
     S.fix = fix;
@@ -844,6 +873,128 @@ async function poll() {
     status(`Flight data is unavailable right now (${e.message}). Retrying automatically ${every()}.`);
   }
 }
+
+/* =========================================================== explore: with nothing tracked, tour interesting live flights */
+// Busy skies with good receiver coverage. Gander and Shannon catch North Atlantic traffic before it leaves radio range.
+const REGIONS = [
+  ["New York", 40.64, -73.78], ["Chicago", 41.98, -87.9], ["Atlanta", 33.64, -84.43], ["Dallas", 32.9, -97.04], ["Denver", 39.86, -104.67],
+  ["Los Angeles", 33.94, -118.41], ["Seattle", 47.45, -122.31], ["Miami", 25.79, -80.29], ["Toronto", 43.68, -79.63], ["Mexico City", 19.44, -99.07],
+  ["Anchorage, the cargo crossroads", 61.17, -150], ["Gander, gateway to the North Atlantic", 48.95, -54.6], ["Shannon, end of the North Atlantic", 52.7, -8.92],
+  ["Reykjavik", 63.98, -22.6], ["London", 51.47, -0.45], ["Paris", 49.01, 2.55], ["Amsterdam", 52.31, 4.76], ["Frankfurt", 50.03, 8.57], ["Istanbul", 41.26, 28.74],
+  ["Dubai", 25.25, 55.36], ["Delhi", 28.56, 77.1], ["Singapore", 1.36, 103.99], ["Hong Kong", 22.31, 113.91], ["Tokyo", 35.55, 139.78], ["Seoul", 37.46, 126.44],
+  ["Sydney", -33.94, 151.18], ["Johannesburg", -26.14, 28.24], ["São Paulo", -23.43, -46.47], ["Honolulu", 21.32, -157.92],
+].map(([name, lat, lon]) => ({ name, lat, lon }));
+// Aircraft worth stopping for, by ICAO type code
+const NOTABLE = {
+  A388: "an Airbus A380, the largest passenger jet ever built", B748: "a Boeing 747-8, the longest airliner flying", B744: "a Boeing 747-400, the jumbo jet's best seller",
+  B742: "a Boeing 747-200, a jumbo from the 1970s and 80s", A124: "an Antonov An-124, one of the biggest cargo planes in the world", A3ST: "an Airbus Beluga, built to carry aircraft parts",
+  A337: "a BelugaXL, Airbus's whale-shaped parts carrier", BLCF: "a 747 Dreamlifter, which hauls 787 wings and fuselages", C5M: "a C-5M Super Galaxy, the US Air Force's largest airlifter",
+  C17: "a C-17 Globemaster III military transport", A400: "an Airbus A400M military transport", B52: "a B-52 bomber, a design first flown in 1952", K35R: "a KC-135 aerial refueling tanker",
+  E3TF: "an E-3 Sentry AWACS radar plane", E3CF: "an E-3 Sentry AWACS radar plane", P8: "a P-8 Poseidon maritime patrol plane", U2: "a U-2 spy plane, flying at the edge of space",
+  V22: "a V-22 Osprey tiltrotor", MD11: "an MD-11, a three-engine jet now flown almost only by cargo airlines", DC10: "a DC-10, one of the last three-engine widebodies",
+  A346: "an Airbus A340-600, a four-engine long-hauler that's getting rare", IL76: "an Ilyushin Il-76 heavy freighter", DC3: "a DC-3, a 1930s design still flying", CONC: "a Concorde",
+};
+const EXPLORE_MS = 45000; // one flight per 45 s; slots are clock-aligned so every visitor sees the same flight (and shares the server's cache)
+const ex = { on: false, timer: null, offset: 0, run: 0 };
+const seeded = a => () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; // mulberry32
+const titleCase = s => s.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+const typeName = a => a.desc ? titleCase(a.desc) : a.t || "aircraft";
+const aType = a => { const n = typeName(a); return `${/^[aeiou]/i.test(n) ? "An" : "A"} ${n}`; }; // "An Airbus A-320", "A Boeing 747-400"
+
+// The most interesting aircraft in a region's traffic, with the reason in one line. Emergencies first, then a random order of ideas.
+function pickInteresting(pool, rnd) {
+  const best = f => pool.reduce((b, a) => f(a) > f(b) ? a : b);
+  const em = pool.find(a => a.squawk === "7700" || a.squawk === "7600");
+  if (em) return { a: em, tag: "Emergency squawk", alert: true, text: em.squawk === "7700" ? "Squawking 7700: the crew has declared an emergency." : "Squawking 7600: the crew has lost radio contact." };
+  const ideas = [
+    () => { const a = pool.find(a => NOTABLE[a.t]); return a && { a, tag: "Rare sighting", text: `This is ${NOTABLE[a.t]}.` }; },
+    () => { const old = pool.filter(a => +a.year > 1900 && +a.year < 1998); if (!old.length) return;
+      const a = old.reduce((b, x) => +x.year < +b.year ? x : b); return { a, tag: "Oldest in this sky", text: `${aType(a)} built in ${a.year}: ${new Date().getFullYear() - a.year} years old and still flying.` }; },
+    () => { const a = best(x => x.gs ?? 0); if ((a.gs ?? 0) < 500) return; const tw = a.tas ? Math.round(a.gs - a.tas) : 0;
+      return { a, tag: "Fastest in this sky", text: `${Math.round(a.gs)} knots over the ground (${Math.round(a.gs * 1.15078)} mph)${tw > 40 ? `, about ${tw} of them from a tailwind` : ""}.` }; },
+    () => { const a = best(x => x.ws ?? 0); if ((a.ws ?? 0) < 100) return; const rel = Math.abs(angDiff(a.wd ?? 0, a.track ?? 0));
+      return { a, tag: "Strongest wind", text: `Flying through a ${Math.round(a.ws)}-knot jet stream${rel > 120 ? ", with it pushing from behind" : rel < 60 ? ", straight into it" : ""}.` }; },
+    () => { const a = best(x => x.alt_baro); if (a.alt_baro < 42000) return; return { a, tag: "Highest in this sky", text: `Cruising at ${a.alt_baro.toLocaleString()} ft, above almost every airliner.` }; },
+    () => { const a = best(x => -(x.oat ?? 99)); if ((a.oat ?? 0) > -55) return;
+      return { a, tag: "Coldest air", text: `It's ${a.oat} °C (${Math.round(a.oat * 9 / 5 + 32)} °F) outside these windows, at ${a.alt_baro.toLocaleString()} ft.` }; },
+    () => { const a = best(x => x.baro_rate ?? 0); if ((a.baro_rate ?? 0) < 2500) return; return { a, tag: "Climbing hard", text: `${aType(a)} climbing at ${Math.round(a.baro_rate).toLocaleString()} ft per minute.` }; },
+    () => { const a = best(x => -(x.baro_rate ?? 0)); if ((a.baro_rate ?? 0) > -2500) return; return { a, tag: "On the way down", text: `${aType(a)} descending at ${Math.abs(Math.round(a.baro_rate)).toLocaleString()} ft per minute.` }; },
+    () => { const mil = pool.filter(a => a.dbFlags & 1); if (!mil.length) return; const a = mil[Math.floor(rnd() * mil.length)]; return { a, tag: "Military", text: `A military ${typeName(a)} at ${a.alt_baro.toLocaleString()} ft.` }; },
+    () => { const heavy = pool.filter(a => a.category === "A5"); if (!heavy.length) return; const a = heavy[Math.floor(rnd() * heavy.length)];
+      return { a, tag: "Widebody", text: `${aType(a)}${a.ownOp ? ` operated by ${titleCase(a.ownOp)}` : ""}, at ${a.alt_baro.toLocaleString()} ft.` }; },
+  ];
+  for (let i = ideas.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [ideas[i], ideas[j]] = [ideas[j], ideas[i]]; } // shuffle
+  for (const idea of ideas) { const p = idea(); if (p) return p; }
+  const a = pool[Math.floor(rnd() * pool.length)];
+  return { a, tag: "Live", text: `One of ${pool.length} aircraft in this sky right now.` };
+}
+{ const r1 = seeded(42), r2 = seeded(42); console.assert(r1() === r2() && r1() === r2(), "seeded random repeats for the same seed");
+  const pool = [{ flight: "AAA1", gs: 400, alt_baro: 30000 }, { flight: "BBB2", gs: 610, tas: 470, alt_baro: 36000 }, { flight: "CCC3", squawk: "7700", gs: 300, alt_baro: 20000 }];
+  console.assert(pickInteresting(pool, seeded(1)).a.flight === "CCC3", "an emergency squawk always comes first");
+  console.assert(pickInteresting(pool.slice(0, 2), seeded(1)).a.flight === "BBB2", "the fast one wins when nothing rarer is there"); }
+
+function exCard(tag, where, text, alert) {
+  $("exTag").textContent = tag; $("exTag").style.color = alert ? C.amber : C.cyan;
+  $("exWhere").textContent = where; $("exText").textContent = text;
+}
+function exCountdown(ms) { // the bar fills until the next flight
+  const bar = $("exBar"); bar.style.transition = "none"; bar.style.width = "0"; void bar.offsetWidth;
+  bar.style.transition = `width ${ms}ms linear`; bar.style.width = "100%";
+}
+function scheduleNext(ms) {
+  clearTimeout(ex.timer);
+  if (ms == null) { ms = EXPLORE_MS - (Date.now() % EXPLORE_MS); if (ms < 20000) ms += EXPLORE_MS; } // the shared slot boundary, at least 20 s away
+  ex.timer = setTimeout(() => exploreNext(), ms); exCountdown(ms);
+}
+async function exploreNext(skip = false) {
+  if (!ex.on) return;
+  clearTimeout(ex.timer); $("exBar").style.transition = "none"; $("exBar").style.width = "0";
+  if (skip) ex.offset++; // "Next flight" leaves the shared tour for this visitor only
+  const run = ++ex.run, slot = Math.floor(Date.now() / EXPLORE_MS) + ex.offset, rnd = seeded(slot * 7919);
+  if (DECEMBER && slot % 12 === 0) { // now and then in December, the sleigh
+    exCard("Special flight", "Northern hemisphere", "Santa is out on a practice lap. Full operations begin December 24.");
+    await track("SANTA", true);
+    if (run === ex.run && ex.on && S.disp && !FOLLOW[S.cam]) setCam("chase");
+    return scheduleNext();
+  }
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const reg = REGIONS[Math.floor(rnd() * REGIONS.length)], city = reg.name.split(",")[0];
+    exCard("Scanning", reg.name, `Looking for something interesting in the sky over ${city}…`);
+    setCam("free");
+    map.flyTo({ center: [reg.lon, reg.lat], zoom: 5.2, pitch: 45, bearing: rnd() * 360 - 180, elevation: 0, duration: REDUCED ? 0 : 3500, essential: true });
+    let pool = [];
+    try {
+      const [j] = await Promise.all([api(`point/${reg.lat.toFixed(3)}/${reg.lon.toFixed(3)}/250`), new Promise(r => setTimeout(r, REDUCED ? 0 : 3500))]);
+      pool = (j.ac || []).filter(a => a.lat != null && typeof a.alt_baro === "number" && a.alt_baro > 2000 && /^[A-Z0-9]{2,8}$/.test((a.flight || "").trim()));
+    } catch {}
+    if (run !== ex.run || !ex.on) return; // stopped or skipped while we were looking
+    if (pool.length < 3) continue; // quiet sky or no receivers there right now: try somewhere else
+    const p = pickInteresting(pool, rnd);
+    exCard(p.tag, `Over ${city}`, p.text, p.alert);
+    await track(p.a.flight.trim(), true);
+    if (run !== ex.run || !ex.on) return;
+    if (S.disp && !FOLLOW[S.cam]) setCam("chase");
+    return scheduleNext();
+  }
+  exCard("Quiet skies", "", "Couldn't reach live traffic just now. Trying again in a moment.");
+  scheduleNext(20000);
+}
+function startExplore() {
+  ex.on = true; ex.offset = 0;
+  $("exFull").hidden = false; $("exStart").hidden = true;
+  exploreNext();
+}
+function stopExplore() {
+  if (!ex.on) return;
+  ex.on = false; ex.run++; clearTimeout(ex.timer);
+  $("exFull").hidden = true; $("exStart").hidden = false;
+}
+$("exStart").onclick = startExplore;
+$("exNext").onclick = () => exploreNext(true);
+$("exFollow").onclick = () => { // keep this flight: it becomes an ordinary tracked flight
+  const cs = S.cs; stopExplore(); if (!cs) return;
+  S.exploring = false; $("q").value = cs; location.hash = cs; saveTrail();
+};
 
 /* =========================================================== board / readouts */
 const fmtTime = t => t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -1182,6 +1333,7 @@ function loadTrail(cs) {
   } catch { return null; }
 }
 function saveTrail() {
+  if (S.exploring) return; // Explore's flights would only fill up storage
   if (S.cs && S.samples.length) try { localStorage.setItem(trailKey(S.cs), JSON.stringify({ hex: S.fix?.hex ?? S.trailHex, pts: packTrail(S.samples) })); } catch {}
 }
 try { for (const k of Object.keys(localStorage)) if (k.startsWith("vector.trail.") && !loadTrail(k.slice(13))) localStorage.removeItem(k); } catch {} // forget old flights
@@ -1254,6 +1406,7 @@ pane.addEventListener("pointermove", e => {
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
 });
 for (const ev of ["pointerup", "pointercancel"]) pane.addEventListener(ev, e => ptrs.delete(e.pointerId));
+pane.addEventListener("pointerdown", () => { if (ex.on && S.disp) scheduleNext(EXPLORE_MS); }); // looking around: give this flight a full 45 s
 pane.addEventListener("wheel", e => {
   if (!FOLLOW[S.cam]) return;
   e.preventDefault(); // trackpad pinch arrives as ctrl+wheel with small deltas
@@ -1279,7 +1432,7 @@ function frame(t) {
     const k = Math.min(1, dt * 1.6);
     S.disp.lat += (pred.lat - S.disp.lat) * k; S.disp.lon += (pred.lon - S.disp.lon) * k; S.disp.alt += (predAlt - S.disp.alt) * k;
     S.hdg = (S.hdg + angDiff(S.hdg, f.track) * k + 360) % 360;
-    S.bank += (Math.max(-25, Math.min(25, S.turnRate * 8)) - S.bank) * dt;
+    S.bank += ((f.roll ?? Math.max(-25, Math.min(25, S.turnRate * 8))) - S.bank) * dt; // the reported bank angle when there is one
     S.pitch += ((f.gs > 60 ? deg(Math.atan2(f.vr, f.gs * 101.3)) : 0) - S.pitch) * dt;
   }
   if (S.disp && FOLLOW[S.cam]) {
@@ -1360,7 +1513,10 @@ function boot() {
   let h = location.hash.slice(1);
   try { h = decodeURIComponent(h); } catch {} // "#UA 782" arrives as "UA%20782"; a malformed % sequence stays as typed
   if (h) track(toCallsign(h));
-  else { setPhase("STANDBY", C.dim, false); status(`Enter a flight number, like UA 782 or DL 1234.${DECEMBER ? " It's December, so SANTA works too." : ""}`); $("q").focus(); }
+  else {
+    setPhase("STANDBY", C.dim, false); status(`Enter a flight number, like UA 782 or DL 1234.${DECEMBER ? " It's December, so SANTA works too." : ""}`);
+    setTimeout(() => { if (!S.cs && !$("q").value) startExplore(); }, REDUCED ? 0 : 2500); // nothing asked for: start the tour
+  }
 }
 document.fonts?.ready.then(() => HT && sizeCanvases());
 </script>
