@@ -164,13 +164,29 @@ body.live-cam #board, body.live-cam #profile, body.live-cam .seg, body.live-cam 
 
 @media (max-width: 1100px) { .tape { display: none } }
 @media (max-height: 800px) { .sec { padding-block: 9px } } /* keeps the flight panel unscrolled on 768-800px-tall laptop screens */
+/* sheet handle and one-line summary: phones only */
+#sheet { display: none; width: 100%; flex-direction: column; align-items: center; gap: 5px; padding: 8px 0 4px; background: none; border: 0; color: var(--dim);
+  font: 700 10px var(--f-num); letter-spacing: .14em; text-transform: uppercase; cursor: pointer }
+#sheet::before { content: ""; width: 38px; height: 4px; border-radius: 2px; background: #33405c }
+#mini { display: none; font: 12px var(--f-num); letter-spacing: .04em; color: var(--text) }
 @media (max-width: 760px) {
   #hdgTape { display: none } #top { grid-template-columns: 1fr auto }
   #brand .lbl { display: none }
-  #board { top: auto; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); left: max(12px, env(safe-area-inset-left, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); width: auto; max-height: 48% }
-  #profile { display: none }
-  #ctrl { top: 64px } #radar, .maplibregl-ctrl-bottom-right { display: none }
+  #profile, #radar, #hint, .maplibregl-ctrl-bottom-right { display: none }
+  /* bottom sheet: collapsed it shows the flight, the search box and a one-line summary; the handle opens the details */
+  #board { top: auto; bottom: 0; left: 0; right: 0; width: auto; max-height: 72%; overflow-y: auto; overscroll-behavior: contain; border-width: 1px 0 0;
+    padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px) }
+  #sheet { display: flex }
+  #board:not(.open) .more { display: none }
+  #board:not(.open) #mini { display: block }
+  /* camera and map controls: one row under the top bar that scrolls sideways */
+  #ctrl { top: calc(54px + env(safe-area-inset-top, 0px)); left: 0; right: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
+    padding: 0 max(8px, env(safe-area-inset-right, 0px)) 4px max(8px, env(safe-area-inset-left, 0px)) }
+  #ctrl::-webkit-scrollbar { display: none }
+  .seg { flex: none }
   .seg .lbl { display: none }
+  .btn, .seg .btn { min-height: 40px; padding: 0 13px }
+  #q { font-size: 16px } /* under 16px, iPhones zoom the whole page in when the box is tapped */
 }
 @media (prefers-reduced-motion: reduce) { .prog .done, .prog .pl, #flash { transition: none } }
 </style>
@@ -217,12 +233,14 @@ body.live-cam #board, body.live-cam #profile, body.live-cam .seg, body.live-cam 
 </header>
 
 <aside id="board" aria-label="Flight information">
+  <button id="sheet" type="button" aria-expanded="false"><span>Show details</span></button>
   <div class="sec">
     <div id="ident">
       <div><div class="lbl" id="csLbl">Flight</div><div class="cs" id="cs">-------</div></div>
       <div class="ac"><div id="actype">—</div><div class="num" id="acreg"></div></div>
     </div>
     <div id="phase" role="status">STANDBY</div>
+    <div id="mini"></div>
   </div>
 
   <div class="sec" id="find">
@@ -230,14 +248,14 @@ body.live-cam #board, body.live-cam #profile, body.live-cam .seg, body.live-cam 
     <div id="status" role="status"></div>
   </div>
 
-  <div class="sec flaps">
+  <div class="sec flaps more">
     <div class="row"><span class="lbl">From</span><div class="flap" id="fFrom" aria-live="off"></div></div>
     <div class="row"><span class="lbl">To</span><div class="flap" id="fTo"></div></div>
     <div class="row"><span class="lbl">Arrives</span><div class="flap big eta" id="fEta"></div></div>
     <div class="row"><span class="lbl">In</span><div class="flap" id="fIn"></div></div>
   </div>
 
-  <div class="sec">
+  <div class="sec more">
     <div class="prog" aria-hidden="true"><div class="track"></div><div class="done" id="pDone"></div>
       <svg class="pl" id="pPl" viewBox="0 0 24 24"><path fill="currentColor" d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5z" transform="rotate(90 12 12)"/></svg></div>
     <div class="prog-ends"><span class="lbl" id="pFrom">—</span><span class="lbl num" id="pPct">0%</span><span class="lbl" id="pTo">—</span></div>
@@ -541,6 +559,7 @@ function setRoute(r) {
   flap($("fFrom"), r ? `${r.o.iata} ${place(r.o)}` : S.cs ? "ROUTE UNKNOWN" : "", 15);
   flap($("fTo"), r ? `${r.d.iata} ${place(r.d)}` : "", 15);
   $("wx").hidden = !r;
+  for (const p of S.samples) p.d = r ? S.total - dist(p, r.d) : 0; // distance along this route, for restored or re-routed points
   three.rebuildPlan();
   drawProfile();
   clearInterval(wxTimer);
@@ -568,6 +587,14 @@ const threeLayer = {
     three.ring = new THREE.Mesh(new THREE.RingGeometry(.82, 1, 48), new THREE.MeshBasicMaterial({ color: C.green, transparent: true, opacity: .5, side: THREE.DoubleSide, depthWrite: false }));
     three.curtain = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
     three.flown = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: C.green }));
+    // the short piece from the last recorded point to the moving aircraft, updated in place every frame
+    const gc = new THREE.Color(C.green), tq = new THREE.BufferGeometry();
+    tq.setAttribute("position", new THREE.Float32BufferAttribute(new Array(18).fill(0), 3));
+    tq.setAttribute("color", new THREE.Float32BufferAttribute([1, 0, 1, 1, 0, 0].flatMap(top => [gc.r, gc.g, gc.b, top ? .2 : 0]), 4));
+    three.tail = new THREE.Mesh(tq, three.curtain.material);
+    three.tailLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), three.flown.material);
+    three.tail.visible = three.tailLine.visible = false;
+    three.scene.add(three.tail, three.tailLine);
     three.plan = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: C.magenta, dashSize: 9000, gapSize: 6000, transparent: true, opacity: .9 }));
     for (const o of [three.drop, three.ring, three.curtain, three.flown, three.plan]) three.scene.add(o);
     three.plane.visible = three.drop.visible = three.ring.visible = false;
@@ -600,10 +627,11 @@ three.rebuildPlan = () => {
   three.plan.geometry.dispose(); three.plan.geometry = new THREE.BufferGeometry().setFromPoints(pts); three.plan.computeLineDistances();
   three.rebuildTrail();
 };
-three.rebuildTrail = (resend2d = true) => { // the 2D line re-tiles in a worker, so only resend it on new positions
+// Full rebuild of the flown path: only when a new position is recorded (its cost grows with the flight's length).
+// The bit from the last point to the moving aircraft is drawn separately by updateTail, every frame, at fixed cost.
+three.rebuildTrail = () => {
   if (!three.curtain) return;
   const pts = S.samples.map(s => toLocal(s.lat, s.lon, s.alt));
-  if (S.disp && S.fix) pts.push(toLocal(S.disp.lat, S.disp.lon, S.disp.alt)); // join curtain to the animated aircraft
   three.flown.geometry.dispose(); three.flown.geometry = new THREE.BufferGeometry().setFromPoints(pts);
   const pos = [], col = [], g = new THREE.Color(C.green);
   for (let i = 0; i < pts.length - 1; i++) {
@@ -614,7 +642,17 @@ three.rebuildTrail = (resend2d = true) => { // the 2D line re-tiles in a worker,
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 4));
   three.curtain.geometry.dispose(); three.curtain.geometry = geo;
-  if (resend2d) map.getSource("trail")?.setData(fc(pts.length > 1 ? [{ type: "Feature", geometry: { type: "LineString", coordinates: [...S.samples.map(s => [s.lon, s.lat]), ...(S.disp ? [[S.disp.lon, S.disp.lat]] : [])] } }] : []));
+  map.getSource("trail")?.setData(fc(pts.length > 1 ? [{ type: "Feature", geometry: { type: "LineString", coordinates: [...S.samples.map(s => [s.lon, s.lat]), ...(S.disp ? [[S.disp.lon, S.disp.lat]] : [])] } }] : []));
+};
+
+three.updateTail = () => {
+  const show = !!(S.disp && S.fix && S.samples.length);
+  three.tail.visible = three.tailLine.visible = show;
+  if (!show) return;
+  const s = S.samples.at(-1), a = toLocal(s.lat, s.lon, s.alt), b = toLocal(S.disp.lat, S.disp.lon, S.disp.alt);
+  const tp = three.tail.geometry.attributes.position, lp = three.tailLine.geometry.attributes.position;
+  tp.array.set([a.x, a.y, a.z, a.x, a.y, 0, b.x, b.y, b.z, b.x, b.y, b.z, a.x, a.y, 0, b.x, b.y, 0]); tp.needsUpdate = true;
+  lp.array.set([a.x, a.y, a.z, b.x, b.y, b.z]); lp.needsUpdate = true;
 };
 
 // Contrail: a white ribbon along the last minute of flight that widens and fades with age, as real ones spread out
@@ -686,7 +724,8 @@ const routeCache = {};
 async function lookupRoute(cs) {
   if (cs in routeCache) return routeCache[cs];
   try {
-    const j = await fetch(`https://vrs-standing-data.adsb.lol/routes/${cs.slice(0, 2)}/${cs}.json`).then(r => r.ok ? r.json() : null);
+    // time limit: if the route host hangs, track without a route instead of never starting
+    const j = await fetch(`https://vrs-standing-data.adsb.lol/routes/${cs.slice(0, 2)}/${cs}.json`, { signal: AbortSignal.timeout(6000) }).then(r => r.ok ? r.json() : null);
     const ap = j?._airports, o = ap?.[0], d = ap?.at(-1);
     // outside data ends up in HTML labels, so only accept plain 3-letter airport codes
     const ok = ap?.length >= 2 && [o, d].every(a => /^[A-Z0-9]{3}$/.test(a.iata) && Number.isFinite(a.lat) && Number.isFinite(a.lon));
@@ -701,6 +740,10 @@ function toCallsign(s) {
 console.assert(toCallsign("ua 1234") === "UAL1234" && toCallsign("B6 123") === "JBU123" && toCallsign("9E 5001") === "EDV5001", "airline code → callsign");
 console.assert(toCallsign("UAL1234") === "UAL1234", "callsign passes through unchanged");
 const status = t => $("status").textContent = t;
+$("sheet").onclick = () => { // phones: open or close the details sheet
+  const open = $("board").classList.toggle("open");
+  $("sheet").setAttribute("aria-expanded", open); $("sheet").firstChild.textContent = open ? "Hide details" : "Show details";
+};
 
 // SANTA: a December easter egg. A make-believe sleigh doing westbound practice laps of the northern hemisphere,
 // one every 3 hours, weaving between 37°N and 57°N. Trackable like a real flight by typing SANTA.
@@ -855,6 +898,7 @@ function updateBoard() {
     $("etaSub").textContent = landed ? `On the ground at ${place(dest).toLowerCase().replace(/\b\w/g, c => c.toUpperCase())}.` : dest ? "Waiting for takeoff." : "No route on file for this flight, so no arrival estimate.";
     $("etaSun").textContent = "";
   }
+  $("mini").textContent = `${eta ? `ARR ${fmtTime(eta)} · ` : ""}${f.onGround ? "ON GROUND" : `${Math.round(f.alt).toLocaleString()} FT`} · ${Math.round(f.gs)} KT`;
   if (S.cs === "SANTA") {
     flap($("fEta"), "DEC 24", 10); flap($("fIn"), "PRACTICE LAP", 15);
     $("etaLbl").textContent = "Next delivery run"; $("etaT").textContent = "DEC 24";
@@ -943,8 +987,9 @@ function drawProfile() {
     if (S.cs) for (let v = 10 * 60e3; v < span - 3 * 60e3; v += 10 * 60e3) s += `<line x1="${x(v)}" x2="${x(v)}" y1="${H - pb}" y2="${H - pb + 4}" stroke="${C.dim}"/><text x="${x(v)}" y="${H - 8}" text-anchor="middle">${fmtTime(new Date(t0 + v))}</text>`;
     s += `<text x="${pl}" y="${H - 8}">${S.cs ? "ALTITUDE OVER TIME" : "ENTER A FLIGHT NUMBER TO START TRACKING"}</text>`;
   }
-  if (S.samples.length) {
-    const pts = S.samples.map(p => `${x(xv(p)).toFixed(1)},${y(p.alt).toFixed(1)}`);
+  if (S.samples.length) { // at most ~500 points: plenty for a 150px-tall chart, and cheap on long flights
+    const step = Math.ceil(S.samples.length / 500), shown = S.samples.filter((_, i) => i % step === 0 || i === S.samples.length - 1);
+    const pts = shown.map(p => `${x(xv(p)).toFixed(1)},${y(p.alt).toFixed(1)}`);
     s += `<polygon points="${x(xv(S.samples[0]))},${y(0)} ${pts.join(" ")} ${x(xv(S.samples.at(-1)))},${y(0)}" fill="url(#gF)"/><polyline points="${pts.join(" ")}" fill="none" stroke="${C.green}" stroke-width="2"/>`;
   }
   if (S.fix) {
@@ -1035,6 +1080,7 @@ function drawHUD() {
 /* radar scope: traffic around the tracked aircraft (or the map centre) with a phosphor sweep */
 function drawScope(t) {
   const { g, w, h } = SC, cx = w / 2, cy = h / 2, r = w / 2 - 3, range = 150;
+  if (r <= 0) return; // hidden (phones): a negative radius would throw and stop the whole frame loop
   const mc = map.getCenter(), mid = S.disp || { lat: mc.lat, lon: mc.lng };
   const proj = p => { const d = dist(mid, p), b = rad(bearing(mid, p)); return [cx + Math.sin(b) * d / range * r, cy - Math.cos(b) * d / range * r, b]; };
   g.clearRect(0, 0, w, h);
@@ -1124,11 +1170,19 @@ async function pollISS() {
 
 /* the path flown is kept per flight for 18 hours, so a refresh doesn't erase it */
 const TRAIL_TTL = 18 * 3600e3, trailKey = cs => "vector.trail." + cs;
+// stored compactly as [lat, lon, alt, time] rows (~40 bytes a point, so 6,000 points ≈ 240 KB of the ~5 MB a site gets)
+const packTrail = samples => samples.slice(-6000).map(s => [+s.lat.toFixed(4), +s.lon.toFixed(4), Math.round(s.alt), s.t]);
+const unpackTrail = rows => rows.map(([lat, lon, alt, t]) => ({ lat, lon, alt, t, d: 0 })); // d is recomputed in setRoute
+{ const [r] = unpackTrail(packTrail([{ lat: 40.123456, lon: -74.98765, alt: 35012.4, t: 5, d: 9 }]));
+  console.assert(r.lat === 40.1235 && r.lon === -74.9877 && r.alt === 35012 && r.t === 5, "trail pack/unpack round trip"); }
 function loadTrail(cs) {
-  try { const j = JSON.parse(localStorage.getItem(trailKey(cs))); return j?.samples?.length && Date.now() - j.samples.at(-1).t < TRAIL_TTL ? j : null; } catch { return null; }
+  try {
+    const j = JSON.parse(localStorage.getItem(trailKey(cs)));
+    return j?.pts?.length && Date.now() - j.pts.at(-1)[3] < TRAIL_TTL ? { hex: j.hex, samples: unpackTrail(j.pts) } : null;
+  } catch { return null; }
 }
 function saveTrail() {
-  if (S.cs && S.samples.length) try { localStorage.setItem(trailKey(S.cs), JSON.stringify({ hex: S.fix?.hex ?? S.trailHex, samples: S.samples.slice(-6000) })); } catch {}
+  if (S.cs && S.samples.length) try { localStorage.setItem(trailKey(S.cs), JSON.stringify({ hex: S.fix?.hex ?? S.trailHex, pts: packTrail(S.samples) })); } catch {}
 }
 try { for (const k of Object.keys(localStorage)) if (k.startsWith("vector.trail.") && !loadTrail(k.slice(13))) localStorage.removeItem(k); } catch {} // forget old flights
 
@@ -1216,6 +1270,7 @@ addEventListener("keydown", e => {
 /* =========================================================== frame loop: dead-reckoning, model pose, cameras, HUD */
 let lastT = performance.now();
 function frame(t) {
+  requestAnimationFrame(frame); // scheduled first, so an error in one frame can't stop the animation for good
   const dt = Math.min(.1, (t - lastT) / 1000); lastT = t;
   if (S.fix) {
     const f = S.fix, el = Math.min(90, (t - f.t) / 1000); // extrapolate at most 90 s past the last fix
@@ -1265,7 +1320,7 @@ function frame(t) {
     const pulse = (t / 1600) % 1; three.ring.position.set(p.x, p.y, 0); three.ring.scale.setScalar((12 + 26 * pulse) * mpp); three.ring.material.opacity = .6 * (1 - pulse);
     three.plane.visible = three.drop.visible = three.ring.visible = S.cam !== "cockpit"; // the camera is inside it
     if (conNew) three.rebuildContrail(mpp, t);
-    if ((t | 0) % 500 < 20) three.rebuildTrail(false); // keep the curtain joined to the moving aircraft
+    three.updateTail(); // keep the curtain joined to the moving aircraft
   } else if (three.plane) three.plane.visible = three.drop.visible = three.ring.visible = false;
   // instruments
   const f = S.fix;
@@ -1275,7 +1330,6 @@ function frame(t) {
   if (SC) drawScope(t);
   if (S.cam === "cockpit" && S.disp && HUD) drawHUD();
   map.triggerRepaint();
-  requestAnimationFrame(frame);
 }
 
 /* =========================================================== clocks, boot */

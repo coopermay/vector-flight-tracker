@@ -55,7 +55,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             hit = cache.get(self.path)
             if hit and now - hit[0] < ttl:
                 return self.reply(hit[1])
-            if not take_upstream_slot(now):
+            # the cap protects the flight-data sources; weather is another service and is cached for 5 minutes anyway
+            if not self.path.startswith("/wx/") and not take_upstream_slot(now):
                 return self.send_error(429, "busy: too many requests this second")  # the page backs off and retries
             for k in [k for k, (t, _) in cache.items() if now - t > 600]:
                 del cache[k]  # keep the cache from growing without bound
@@ -68,6 +69,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self.reply(body)
         # every source failed: pass the last status (e.g. 429 rate limit) through so the page can say what happened
         self.send_error(code if code >= 400 else 502, "upstream error")
+
+    def do_HEAD(self):
+        # without this, HEAD falls through to the stock handler and confirms that any file in the folder exists (and its size)
+        return super().do_HEAD() if self.path.split("?")[0] in PAGES else self.send_error(404)
 
     def reply(self, body):
         self.send_response(200)
