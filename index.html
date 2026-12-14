@@ -1574,13 +1574,16 @@ function frame(t) {
       // the camera stays exactly where it was, but tiles now load for the ground actually in view.
       const brg = baseBearing(S.cam) + S.view.yaw, pitch = S.view.pitch, altM = S.cam === "top" ? 0 : S.disp.alt * .3048 * S.vscale;
       const toPlane = map.getCanvas().clientHeight / 2 / Math.tan(rad(36.87 / 2)) * 40075016.686 * Math.cos(rad(S.disp.lat)) / (512 * 2 ** S.view.zoom); // camera → aircraft, m
-      // ease the aircraft point (it moves slowly), then place the ground centre from it exactly: the ground point itself swings
-      // hundreds of km as the view turns, and easing it would leave the camera lagging off the aircraft
+      // MapLibre also clips anything nearer the camera than ~1/75 of the camera-to-centre distance. Zoomed in close with the
+      // view tilted toward the horizon, a ground centre is so far away that the aircraft fell inside that limit and the
+      // view broke up. So the centre goes as low as it can while staying within 30x the camera-to-aircraft distance:
+      // on the ground when zoomed out (tiles load), partway up when zoomed in close (nothing gets clipped).
+      const anchor = Math.max(0, altM - 30 * toPlane * Math.cos(rad(pitch))), drop = altM - anchor; // centre height, and its depth below the aircraft
       // ease only the entry gap, never the aircraft itself: easing its position left the camera ~70 m behind at cruise speed,
       // invisible zoomed out but far off-centre at true-size zoom
       S.cc.dLng *= 1 - ck; S.cc.dLat *= 1 - ck;
-      const ground = move({ lat: S.disp.lat + S.cc.dLat, lon: S.disp.lon + S.cc.dLng }, brg, altM * Math.tan(rad(pitch)) / 1852);
-      map.jumpTo({ center: [ground.lon, ground.lat], elevation: 0, zoom: S.view.zoom - Math.log2(1 + altM / Math.cos(rad(pitch)) / toPlane), pitch, bearing: brg });
+      const centre = move({ lat: S.disp.lat + S.cc.dLat, lon: S.disp.lon + S.cc.dLng }, brg, drop * Math.tan(rad(pitch)) / 1852);
+      map.jumpTo({ center: [centre.lon, centre.lat], elevation: anchor, zoom: S.view.zoom - Math.log2(1 + drop / Math.cos(rad(pitch)) / toPlane), pitch, bearing: brg });
     }
   } else if (!S.cs && S.cam === "overview" && !REDUCED && !map.isMoving()) map.setBearing(map.getBearing() + dt * 1.5); // slow drift while idle
 
