@@ -34,12 +34,16 @@ curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up
 ```
 
 ```bash
-sudo tailscale funnel --bg 8787
+sudo tailscale funnel --bg --https=8443 8787
 ```
 
 The first time, the second command prints a link to turn Funnel on for your account: open it, approve, and run the
-command again. It then prints the public address, like `https://homelab.your-tailnet.ts.net`. That's the link to
-share. It keeps working after reboots; `sudo tailscale funnel --https=443 off` turns it off.
+command again. It then prints the public address, like `https://homelab.your-tailnet.ts.net:8443`. That's the link to
+share. It keeps working after reboots; `sudo tailscale funnel --https=8443 off` turns it off.
+
+Port 8443 keeps the main address (`https://homelab.your-tailnet.ts.net`, port 443) free for other apps on the same
+machine: each port can send traffic to only one app, so running Funnel on 443 would replace whatever was there.
+Funnel can make ports 443, 8443 and 10000 public. Check what's set with `tailscale serve status`.
 
 ## Public link on your own domain (Cloudflare Tunnel, alternative)
 

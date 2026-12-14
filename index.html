@@ -1496,7 +1496,7 @@ function setCam(mode) {
     S.view = { zoom: map.getZoom(), pitch: map.getPitch(), yaw: angDiff(baseBearing(mode), map.getBearing()) };
     S.viewT = { ...FOLLOW[mode], yaw: 0 };
     if (mode === "cockpit") S.view = { ...S.viewT }; // its pitch means look-down angle, so don't ease from the map's pitch
-    S.cc = { lng: c.lng, lat: c.lat };
+    S.cc = { dLng: c.lng - S.disp.lon, dLat: c.lat - S.disp.lat }; // gap from where the camera is now to the aircraft; it closes smoothly
     return;
   }
   if (mode !== "overview") return;
@@ -1576,8 +1576,10 @@ function frame(t) {
       const toPlane = map.getCanvas().clientHeight / 2 / Math.tan(rad(36.87 / 2)) * 40075016.686 * Math.cos(rad(S.disp.lat)) / (512 * 2 ** S.view.zoom); // camera → aircraft, m
       // ease the aircraft point (it moves slowly), then place the ground centre from it exactly: the ground point itself swings
       // hundreds of km as the view turns, and easing it would leave the camera lagging off the aircraft
-      S.cc.lng += (S.disp.lon - S.cc.lng) * ck; S.cc.lat += (S.disp.lat - S.cc.lat) * ck;
-      const ground = move({ lat: S.cc.lat, lon: S.cc.lng }, brg, altM * Math.tan(rad(pitch)) / 1852);
+      // ease only the entry gap, never the aircraft itself: easing its position left the camera ~70 m behind at cruise speed,
+      // invisible zoomed out but far off-centre at true-size zoom
+      S.cc.dLng *= 1 - ck; S.cc.dLat *= 1 - ck;
+      const ground = move({ lat: S.disp.lat + S.cc.dLat, lon: S.disp.lon + S.cc.dLng }, brg, altM * Math.tan(rad(pitch)) / 1852);
       map.jumpTo({ center: [ground.lon, ground.lat], elevation: 0, zoom: S.view.zoom - Math.log2(1 + altM / Math.cos(rad(pitch)) / toPlane), pitch, bearing: brg });
     }
   } else if (!S.cs && S.cam === "overview" && !REDUCED && !map.isMoving()) map.setBearing(map.getBearing() + dt * 1.5); // slow drift while idle
