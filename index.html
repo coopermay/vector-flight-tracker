@@ -419,8 +419,6 @@ const AIRLINES = {
   EK: "UAE", QR: "QTR", EY: "ETD", AI: "AIC", SQ: "SIA", CX: "CPA", NH: "ANA", JL: "JAL", KE: "KAL", OZ: "AAR", CI: "CAL", BR: "EVA",
   CA: "CCA", MU: "CES", CZ: "CSN", QF: "QFA", VA: "VOZ", JQ: "JST", NZ: "ANZ", FX: "FDX", "5X": "UPS",
 };
-// typical length (m) for each ADS-B emitter category: light, small, large (737/A320), high-vortex large (757), heavy (widebody)
-const CAT_LEN = { A1: 10, A2: 20, A3: 40, A4: 47, A5: 65 };
 // typical cruise ground speed (kt) per category, used for the ETA while the aircraft is still climbing up to speed
 const CRUISE_KT = { A1: 140, A2: 300, A3: 450, A4: 460, A5: 480 };
 // Hours to the destination. While climbing, ground speed is still rising, so assume it reaches cruise speed;
@@ -626,7 +624,9 @@ const threeLayer = {
     three.scene = new THREE.Scene(); three.cam = new THREE.Camera();
     three.scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x0b1222, 1.6));
     const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(-.4, .6, 1); three.scene.add(sun);
-    three.plane = buildPlane(); three.scene.add(three.plane);
+    three.plane = new THREE.Group(); three.plane.rotation.order = "ZXY"; three.models = {}; three.scene.add(three.plane);
+    three.shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: shadowTex(), color: 0, transparent: true, depthWrite: false }));
+    three.shadow.visible = false; three.scene.add(three.shadow);
     three.drop = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
       new THREE.LineDashedMaterial({ color: 0xffffff, transparent: true, opacity: .45, dashSize: 600, gapSize: 500 }));
     three.drop.computeLineDistances();
@@ -717,48 +717,298 @@ three.rebuildContrail = (mpp, now) => {
   three.contrail.geometry.dispose(); three.contrail.geometry = geo;
 };
 
-// Low-poly airliner, built in metres: nose +Y, right wing +X, up +Z. Navigation lights follow real convention: red left, green right, white tail; red beacon + white strobes flash.
-function buildPlane() {
-  const g = new THREE.Group(), body = new THREE.MeshLambertMaterial({ color: 0xe8edf4 }), wingM = new THREE.MeshLambertMaterial({ color: 0xa7b2c4 }), dark = new THREE.MeshLambertMaterial({ color: 0x404a5c }), eng = new THREE.MeshLambertMaterial({ color: 0x404a5c });
-  const fus = new THREE.Mesh(new THREE.CylinderGeometry(2, 2, 32, 16), body); g.add(fus);
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(2, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), body); nose.scale.set(1, 3, 1); nose.position.y = 16; g.add(nose);
-  const tail = new THREE.Mesh(new THREE.ConeGeometry(2, 9, 16), body); tail.rotation.x = Math.PI; tail.position.y = -20.5; tail.scale.z = .7; tail.position.z = .5; g.add(tail);
-  const wing = (span, rootY, sweep, chordR, chordT, z, mat) => {
-    for (const s of [1, -1]) {
-      const sh = new THREE.Shape([new THREE.Vector2(0, rootY), new THREE.Vector2(span, rootY - sweep), new THREE.Vector2(span, rootY - sweep - chordT), new THREE.Vector2(0, rootY - chordR)]);
-      const geo = new THREE.ExtrudeGeometry(sh, { depth: .5, bevelEnabled: false }); geo.translate(0, 0, -.25 + z);
-      const m = new THREE.Mesh(geo, mat); m.scale.x = s; g.add(m);
-    }
+/* =========================================================== aircraft models */
+// One model per family, built once in metres (nose +Y, right wing +X, up +Z) with the real aircraft's proportions, then scaled
+// to each type's length. Lights follow real convention: red left, green right, white tail; red beacons and white strobes flash.
+const FAMILY = (() => {
+  const narrow = { len: 38, R: 1.98, nose: 1.85, cone: .23, up: .9, win: [.34, .24, .53], tips: 1, fairing: 1,
+    wing: { span: 34.1, root: 4.6, tip: 1.5, sweep: 27, dih: 5, y: 2.6, z: -1.2, th: .13, k: .36 },
+    stab: { span: 12.5, root: 3.4, tip: 1.3, sweep: 32, dih: 6, y: -12.6, z: .55, th: .1 },
+    fin: { h: 5.9, root: 5.4, tip: 1.9, sweep: 37, y: -11.6, z: 1.3 },
+    eng: { mount: "wing", at: [.34], r: 1.02, l: 4.2 }, gear: 1.85 };
+  const wide = { ...narrow, len: 64, R: 3, nose: 1.75, cone: .21, win: [.42, .28, .53], bogie: 1,
+    wing: { span: 60, root: 7.5, tip: 2.2, sweep: 31, dih: 6, y: 5.5, z: -1.75, th: .12, k: .33 },
+    stab: { span: 21, root: 5.6, tip: 2, sweep: 35, dih: 7, y: -21.5, z: .9, th: .1 },
+    fin: { h: 9.2, root: 8.6, tip: 3, sweep: 40, y: -19.8, z: 2 },
+    eng: { mount: "wing", at: [.32], r: 1.75, l: 7 }, gear: 2.7 };
+  const quad = { ...wide, len: 68, R: 3.15, wing: { ...wide.wing, span: 63, y: 7 }, stab: { ...wide.stab, y: -23 }, fin: { ...wide.fin, h: 9.8, y: -21.5 },
+    eng: { mount: "wing", at: [.37, .66], r: 1.4, l: 5.8 } };
+  return { narrow, wide, quad, jumbo: { ...quad, len: 70.6, hump: 1, wing: { ...quad.wing, sweep: 37.5 } },
+    rear: { len: 32, R: 1.35, nose: 2.1, cone: .25, up: .75, win: [.3, .22, .5], tips: 1, fairing: 1, tTail: 1,
+      wing: { span: 23, root: 3.4, tip: 1.2, sweep: 26, dih: 3, y: 1, z: -.8, th: .13, k: .3 },
+      stab: { span: 8.5, root: 2.3, tip: 1.1, sweep: 30, dih: -2, th: .1 },
+      fin: { h: 4.4, root: 4.6, tip: 2.6, sweep: 42, y: -9.6, z: .9 },
+      eng: { mount: "tail", r: .72, l: 3.6 }, gear: 1.25 },
+    prop: { len: 27, R: 1.38, nose: 1.6, cone: .27, up: .8, win: [.36, .3, .76], tTail: 1, wingBody: 1,
+      wing: { span: 27, root: 2.6, tip: 1.4, sweep: 2, dih: 1.5, y: 1.6, z: 1.15, th: .17 },
+      stab: { span: 7.3, root: 1.9, tip: 1.1, sweep: 10, th: .11 },
+      fin: { h: 4.3, root: 4.2, tip: 2.1, sweep: 36, y: -7.6, z: .8 },
+      eng: { mount: "prop", at: [.3], r: .55, l: 4.2, p: 1.95, blades: 6 }, gear: 1.35 },
+    light: { len: 8.3, R: .62, nose: .9, cone: .5, up: .55, ga: 1, wingBody: 1, struts: .5, fixedGear: 1, gx: 1.15,
+      wing: { span: 11, root: 1.6, tip: 1.3, sweep: 0, dih: 1.7, y: 1.1, z: .62, th: .15 },
+      stab: { span: 3.4, root: .9, tip: .65, sweep: 4, y: -3.2, z: .05, th: .1 },
+      fin: { h: 1.45, root: 1.5, tip: .75, sweep: 38, y: -2.75, z: .25 },
+      eng: { mount: "nose", p: .95, blades: 2 }, gear: .75 },
+    heli: { len: 11, span: 10.8, fixedGear: 1 }, sleigh: { len: 16, span: 3, fixedGear: 1 } };
+})();
+// ADS-B type designator (B738, A21N…) → model family and real length (m); unknown types fall back on the emitter category
+const TYPES = [
+  [/^SLEIGH/, "sleigh", 16], [/^A38/, "quad", 72.7], [/^B74/, "jumbo", 70.6], [/^(A34|C17$|IL[79]6|A400)/, "quad", 62],
+  [/^B77/, "wide", 70], [/^(B78|A35)/, "wide", 64], [/^(A30|A310|A33|B76)/, "wide", 57],
+  [/^(B75|A321|A21N|B739|B39M)/, "narrow", 45], [/^(A31[89]|A32|A2.N|A19N|B73|B3.M|C919|BCS|A22)/, "narrow", 37.5],
+  [/^(E1[34]5|E35)/, "rear", 28], [/^(E1[79]|E75|E19|E29)/, "narrow", 34], [/^(MD[89]|B712|F100|F70|DC9)/, "rear", 42], [/^CRJ/, "rear", 33],
+  [/^(GLF|GL[57EX]|CL[36]|LJ|C25|C5\d|C6|C7|E5[05]P|FA|F2TH|F900|H25|PC24|G280|G150|HDJT|BE40|PRM1)/, "rear", 20],
+  [/^(DH8D|AT7|C130|C30J|C160)/, "prop", 30], [/^(DH8|AT4|SF34|SB20|D328|E120|JS|B190|BE20|BE9|SW4|L410|C212|DHC6|C295|CN35)/, "prop", 21],
+  [/^(C1\d\d|C2[01]\d|C208|P28|PA\d|SR2|DA[24]|BE3|BE[35]\d|M20|PC12|TBM|PC6|AA5|C82)/, "light", 9],
+  [/^(R22|R44|R66|EC\d|AS[35]|B06|B4[0-2]\d|S76|S92|A1[0-6]9|AW1|H1[2-6]|H60|UH|MD[56]|EN48)/, "heli", 12],
+];
+const BY_CAT = { A1: ["light", 9], A2: ["rear", 20], A3: ["narrow", 38], A4: ["narrow", 47], A5: ["wide", 64], A6: ["rear", 18], A7: ["heli", 12] };
+function aircraftFor(raw) {
+  const [fam, len] = TYPES.find(([re]) => re.test(raw.t ?? ""))?.slice(1) ?? BY_CAT[raw.category] ?? ["narrow", 38];
+  return { fam, len };
+}
+console.assert([["B738", "narrow"], ["A21N", "narrow"], ["A388", "quad"], ["B748", "jumbo"], ["B77W", "wide"], ["A310", "wide"], ["A319", "narrow"], ["CRJ9", "rear"],
+  ["E145", "rear"], ["E75L", "narrow"], ["H25B", "rear"], ["C172", "light"], ["C130", "prop"], ["DH8D", "prop"], ["B407", "heli"], ["B462", "narrow"]]
+  .every(([t, fam]) => aircraftFor({ t, category: "A3" }).fam === fam) && aircraftFor({ category: "A7" }).fam === "heli", "aircraft families");
+
+const hexCss = c => "#" + c.toString(16).padStart(6, "0"), canvas = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h });
+const tex = cv => Object.assign(new THREE.CanvasTexture(cv), { colorSpace: THREE.SRGBColorSpace, anisotropy: 8 });
+let ENV, GLOW, FAN, SPHERE, BOX;
+// a sky-above, ground-below gradient for the paint to reflect: cheap gloss without an HDR environment
+const envTex = () => ENV ??= (() => { const cv = canvas(64, 128), x = cv.getContext("2d"), g = x.createLinearGradient(0, 0, 0, 128);
+  [[0, "#7fa8e0"], [.46, "#e4eefc"], [.52, "#5a6270"], [1, "#161a22"]].forEach(([s, c]) => g.addColorStop(s, c)); x.fillStyle = g; x.fillRect(0, 0, 64, 128);
+  return Object.assign(tex(cv), { mapping: THREE.EquirectangularReflectionMapping }); })();
+const glowTex = () => GLOW ??= (() => { const cv = canvas(64, 64), x = cv.getContext("2d"), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, "rgba(255,255,255,1)"); g.addColorStop(.25, "rgba(255,255,255,.55)"); g.addColorStop(1, "rgba(255,255,255,0)"); x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(cv); })();
+const fanTex = () => FAN ??= (() => { const cv = canvas(128, 128), x = cv.getContext("2d");
+  x.fillStyle = "#0d0f13"; x.fillRect(0, 0, 128, 128); x.translate(64, 64); x.fillStyle = "#4a515c";
+  for (let i = 0; i < 22; i++) { x.rotate(2 * Math.PI / 22); x.beginPath(); x.moveTo(8, -3); x.quadraticCurveTo(40, -10, 62, -2); x.lineTo(62, 4); x.quadraticCurveTo(40, -2, 8, 3); x.fill(); }
+  x.fillStyle = "#c9ced6"; x.beginPath(); x.arc(0, 0, 16, 0, 2 * Math.PI); x.fill();
+  x.strokeStyle = "#1a1d22"; x.lineWidth = 4; x.beginPath(); for (let a = 0; a < 5; a += .1) x.lineTo(Math.cos(a) * a * 3, Math.sin(a) * a * 3); x.stroke(); // the spinner's swirl
+  return tex(cv); })();
+function mats() {
+  // reflections are mixed in linearly, so a strong one turns dark paint grey: keep it low on colored parts
+  const P = (color = 0xffffff, o = {}) => new THREE.MeshPhongMaterial({ color, specular: 0x555555, shininess: 60, envMap: envTex(), reflectivity: .1, combine: THREE.MixOperation, side: THREE.DoubleSide, ...o });
+  const skinCv = canvas(512, 2048), glowCv = canvas(512, 2048);
+  return { skinCv, glowCv, skin: P(0xffffff, { map: tex(skinCv), emissiveMap: tex(glowCv), emissive: 0xffc98a, emissiveIntensity: 0 }),
+    body: P(), belly: P(0xffffff, { reflectivity: .04 }), fin: P(0xffffff, { reflectivity: .04 }), eng: P(0xffffff, { reflectivity: .06 }), wing: P(0xc3c9d2, { reflectivity: .28 }), metal: P(0x8d939c, { reflectivity: .35, shininess: 90 }),
+    tyre: P(0x15171b, { reflectivity: 0, shininess: 8 }), glass: P(0x10233a, { reflectivity: .55, shininess: 120 }),
+    fan: new THREE.MeshBasicMaterial({ map: fanTex(), side: THREE.DoubleSide }),
+    disc: new THREE.MeshBasicMaterial({ color: 0x111111, transparent: true, opacity: .14, depthWrite: false, side: THREE.DoubleSide }) };
+}
+
+const V2 = (r, y) => new THREE.Vector2(r, y), lathe = (pts, r, l, n = 24) => new THREE.LatheGeometry(pts.map(([a, b]) => V2(a * r, b * l)), n);
+function rod(a, b, r, mat) {
+  const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), d = B.clone().sub(A), m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, d.length(), 8), mat);
+  m.position.copy(A).add(B).multiplyScalar(.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()); return m;
+}
+const blob = (mat, [sx, sy, sz], [x, y, z]) => { const m = new THREE.Mesh(SPHERE ??= new THREE.SphereGeometry(1, 24, 14), mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); return m; };
+const block = (mat, [sx, sy, sz], [x, y, z]) => { const m = new THREE.Mesh(BOX ??= new THREE.BoxGeometry(1, 1, 1), mat); m.scale.set(sx, sy, sz); m.position.set(x, y, z); return m; };
+const light = (g, color, [x, y, z], size) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); s.position.set(x, y, z); s.scale.setScalar(size); g.add(s); return s; };
+const lowest = g => { g.updateMatrixWorld(true); const b = new THREE.Box3(); g.traverse(o => o.isMesh && b.expandByObject(o)); return -b.min.z; }; // metres below the model's centre
+
+// Symmetric NACA 00xx section around a unit chord (LE at 0): [x, half-thickness / thickness ratio], upper surface then lower
+const AIRFOIL = (() => { const top = []; for (let i = 0; i <= 10; i++) { const x = (1 - Math.cos(i / 10 * Math.PI)) / 2; top.push([x, 5 * (.2969 * Math.sqrt(x) - .126 * x - .3516 * x * x + .2843 * x ** 3 - .1036 * x ** 4)]); }
+  return [...top, ...top.slice(1, -1).reverse().map(([x, t]) => [x, -t])]; })();
+// a surface lofted through airfoil sections: p = leading edge, c = chord (runs to −Y), th = thickness ratio, a = roll of the section (π/2: vertical)
+function loft(secs) {
+  const n = AIRFOIL.length, pos = [], idx = [];
+  const ring = ({ p, c, th, a = 0 }) => AIRFOIL.forEach(([x, t]) => pos.push(p[0] - Math.sin(a) * t * th * c, p[1] - x * c, p[2] + Math.cos(a) * t * th * c));
+  secs.forEach(ring);
+  for (let s = 0; s < secs.length - 1; s++) for (let i = 0; i < n; i++) { const a = s * n + i, b = s * n + (i + 1) % n; idx.push(a, a + n, b, b, a + n, b + n); }
+  const cap = pos.length / 3; ring(secs.at(-1)); // the tip again, so its flat end gets its own normals
+  for (let i = 1; i < n - 1; i++) idx.push(cap, cap + i, cap + i + 1);
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+}
+// the planform at s (0 root → 1 tip): x, leading edge y, height z, chord c. k: the trailing edge runs straight across inboard of s = k, like an airliner's
+const plan = sp => s => { const T = Math.tan(rad(sp.sweep)), x = s * sp.span / 2, y = sp.y - T * x, te = u => sp.y - T * u * sp.span / 2 - sp.root - (sp.tip - sp.root) * u;
+  return { x, y, z: sp.z + Math.tan(rad(sp.dih ?? 0)) * x, c: y - te(Math.max(s, sp.k ?? 0)) }; };
+function wingMesh(g, sp, mat, tips) {
+  const at = plan(sp), secs = [0, sp.k || .3, .6, .85, 1].map(s => { const q = at(s); return { p: [q.x, q.y, q.z], c: q.c, th: sp.th * (1 - .3 * s) }; });
+  if (tips) { const q = at(1), h = sp.span * .055; // winglet, curving up and back
+    secs.push({ p: [q.x + h * .2, q.y - h * .25, q.z + h * .3], c: q.c * .75, th: sp.th * .7, a: .7 }, { p: [q.x + h * .3, q.y - h * .7, q.z + h], c: q.c * .45, th: sp.th * .7, a: 1.4 }); }
+  const geo = loft(secs);
+  for (const s of [1, -1]) { const m = new THREE.Mesh(geo, mat); m.scale.x = s; g.add(m); }
+}
+const finMesh = (g, F, mat) => { const T = Math.tan(rad(F.sweep));
+  g.add(new THREE.Mesh(loft([0, .5, 1].map(s => ({ p: [0, F.y - T * F.h * s, F.z + F.h * s], c: F.root + (F.tip - F.root) * s, th: .12 * (1 - .3 * s), a: Math.PI / 2 }))), mat)); };
+
+// Fuselage: a lathe of the side profile, then the tail cone swept up and the nose drooped like the real thing. The texture's v runs tail (0) to nose (1), u around from the top.
+function fuselage(f, mat) {
+  const { len, R } = f, nl = R * f.nose, cl = len * f.cone, y0 = -len / 2, yc = y0 + cl, yn = len / 2 - nl, SEG = 32;
+  const r = y => y > yn ? R * Math.sqrt(Math.max(0, 1 - ((y - yn) / nl) ** 2)) : y < yc ? R * (1 - .8 * ((yc - y) / cl) ** 1.5) : R;
+  const lift = y => y < yc ? (R - r(y)) * f.up : y > yn ? -(R - r(y)) * .25 : 0;
+  const ys = [...Array.from({ length: 14 }, (_, i) => y0 + cl * i / 13), (yc + yn) / 2, ...Array.from({ length: 18 }, (_, i) => yn + nl * Math.sin(i / 17 * Math.PI / 2))];
+  const geo = new THREE.LatheGeometry([V2(0, y0), ...ys.map(y => V2(r(y), y))], SEG), pos = geo.attributes.position, uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) { const y = pos.getY(i); pos.setZ(i, pos.getZ(i) + lift(y)); uv.setY(i, (y - y0) / len); }
+  geo.computeVertexNormals();
+  // the lathe's first and last meridians are the same line: share their normals so no seam shows along the top
+  const nm = geo.attributes.normal, np = ys.length + 1, a = new THREE.Vector3(), b = new THREE.Vector3();
+  for (let j = 0; j < np; j++) { a.fromBufferAttribute(nm, j).add(b.fromBufferAttribute(nm, SEG * np + j)).normalize(); nm.setXYZ(j, a.x, a.y, a.z); nm.setXYZ(SEG * np + j, a.x, a.y, a.z); }
+  return new THREE.Mesh(geo, mat);
+}
+function turbofan(e, m) {
+  const g = new THREE.Group(), fan = new THREE.Mesh(new THREE.CircleGeometry(e.r * .8, 32).rotateX(-Math.PI / 2), m.fan);
+  g.add(new THREE.Mesh(lathe([[.8, -.08], [.9, 0], [.99, -.1], [1, -.35], [.88, -.8], [.72, -1]], e.r, e.l), m.eng),
+    new THREE.Mesh(lathe([[.62, -.9], [.52, -1.06], [.16, -1.28], [0, -1.3]], e.r, e.l, 16), m.metal), fan);
+  fan.position.y = -.07 * e.l;
+  return { g, fan };
+}
+function propeller(r, n, m) {
+  const g = new THREE.Group(), blade = new THREE.BoxGeometry(r * .1, r * .03, r).rotateZ(.5).translate(0, 0, r / 2); // twisted like a real blade
+  for (let i = 0; i < n; i++) { const b = new THREE.Mesh(blade, m.tyre); b.rotation.y = i * 2 * Math.PI / n; g.add(b); }
+  const spin = new THREE.Mesh(new THREE.ConeGeometry(r * .14, r * .32, 16), m.metal); spin.position.y = r * .16;
+  g.add(spin, new THREE.Mesh(new THREE.CircleGeometry(r, 32).rotateX(-Math.PI / 2), m.disc));
+  return g;
+}
+function gearSet(f, root, m) {
+  const g = new THREE.Group(), R = f.R, wr = Math.max(.17, f.gear * .27), floor = -R - f.gear + wr, twin = R > 1;
+  const tyre = new THREE.CylinderGeometry(wr, wr, wr * .7, 16).rotateZ(Math.PI / 2);
+  const leg = (x0, x, y, bogie) => {
+    g.add(rod([x0, y, -R * .5], [x, y, floor], Math.max(.03, wr * .2), m.metal));
+    for (const dy of bogie ? [-1.1, 1.1] : [0]) for (const dx of twin ? [-.6, .6] : [0]) { const t = new THREE.Mesh(tyre, m.tyre); t.position.set(x + dx * wr, y + dy * wr, floor); g.add(t); }
   };
-  wing(17, 3, 9, 7, 2.2, -.8, wingM);   // main wing
-  wing(6.5, -15, 4, 4, 1.6, .6, wingM); // stabiliser
-  { // vertical fin, drawn in (along-body, height) then rotated into the YZ plane
-    const sh = new THREE.Shape([new THREE.Vector2(-13, 1.5), new THREE.Vector2(-20, 10), new THREE.Vector2(-23.2, 10), new THREE.Vector2(-22.5, 1.5)]);
-    const geo = new THREE.ExtrudeGeometry(sh, { depth: .5, bevelEnabled: false }); geo.translate(0, 0, -.25);
-    geo.applyMatrix4(new THREE.Matrix4().set(0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1));
-    g.add(new THREE.Mesh(geo, dark));
-  }
-  for (const s of [1, -1]) { const e = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.05, 5, 12), eng); e.position.set(6.5 * s, 2.5, -2.1); g.add(e); }
-  const glowTex = (() => { const c = document.createElement("canvas"); c.width = c.height = 64; const x = c.getContext("2d"), gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
-    gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(.25, "rgba(255,255,255,.55)"); gr.addColorStop(1, "rgba(255,255,255,0)"); x.fillStyle = gr; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
-  const light = (color, x, y, z, size) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); s.position.set(x, y, z); s.scale.setScalar(size); g.add(s); return s; };
-  light(0xff3344, -17, -6.2, -.8, 7); light(0x33ff88, 17, -6.2, -.8, 7); light(0xffffff, 0, -25, .6, 5); // steady nav lights
-  g.userData.beacon = light(0xff2020, 0, 0, 2.4, 9);
-  g.userData.strobes = [light(0xffffff, -17.3, -6.6, -.8, 14), light(0xffffff, 17.3, -6.6, -.8, 14)];
-  // lower half of the fuselage, for liveries with a colored belly (theta π/2→3π/2 is the −Z side of a Y-axis cylinder)
-  const belly = new THREE.Mesh(new THREE.CylinderGeometry(2.03, 2.03, 31.6, 16, 1, true, Math.PI / 2, Math.PI), new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }));
-  belly.visible = false; g.add(belly);
-  g.userData.paint = { body, fin: dark, eng, belly };
-  g.rotation.order = "ZXY";
+  leg(0, 0, f.len / 2 - R * f.nose - R * .5);
+  const gx = f.gx ?? R * .8;
+  for (const s of [1, -1]) leg(s * Math.min(gx, R * .6), s * gx, root.y - root.c * .62, f.bogie);
   return g;
 }
 
-function paintPlane(cs) {
-  const L = { ...NEUTRAL, ...LIVERY[cs.slice(0, 3)] }, p = three.plane.userData.paint;
-  p.body.color.set(L.body); p.fin.color.set(L.tail); p.eng.color.set(L.eng);
-  p.belly.visible = !!L.belly; if (L.belly) p.belly.material.color.set(L.belly);
-  $("csLbl").textContent = L.name || "Flight";
+function airliner(g, ud) {
+  const { f, m } = ud, { len, R } = f, w = f.wing, at = plan(w), root = at(0), q = len / 47, e = f.eng;
+  g.add(fuselage(f, m.skin));
+  wingMesh(g, w, m.wing, f.tips);
+  wingMesh(g, f.tTail ? { ...f.stab, y: f.fin.y - Math.tan(rad(f.fin.sweep)) * f.fin.h + .3, z: f.fin.z + f.fin.h - .15 } : f.stab, m.wing);
+  finMesh(g, f.fin, m.fin);
+  if (f.fairing) g.add(blob(m.belly, [R * .9, root.c * .75, R * .55], [0, root.y - root.c * .45, -R * .58])); // wing-to-body fairing
+  if (f.hump) g.add(blob(m.body, [R * .8, len * .17, R * .95], [0, len / 2 - R * f.nose - len * .1, R * .45])); // 747 upper deck
+  if (f.struts) for (const s of [1, -1]) { const b = at(f.struts); g.add(rod([s * R * .85, root.y - root.c * .3, -R * .3], [s * b.x, b.y - b.c * .35, b.z], .035, m.wing)); }
+  const nac = (x, y, z) => { const { g: n, fan } = turbofan(e, m); n.position.set(x, y, z); g.add(n); ud.spin.push([fan, "y", .02]); };
+  if (e.mount === "wing") for (const s of e.at) { const b = at(s); for (const side of [1, -1]) {
+    nac(side * b.x, b.y + e.l * .45, b.z - e.r * 1.15); g.add(block(m.wing, [e.r * .2, e.l * .8, e.r * .75], [side * b.x, b.y - e.l * .1, b.z - e.r * .4])); } }
+  if (e.mount === "tail") { const y = -len / 2 + len * f.cone + e.l * .55, x = R + e.r + .25; for (const side of [1, -1]) {
+    nac(side * x, y, R * .35); g.add(block(m.wing, [x - R * .5, e.l * .4, e.r * .25], [side * (x + R * .5) / 2, y - e.l * .5, R * .35])); } }
+  if (e.mount === "prop") for (const s of e.at) { const b = at(s); for (const side of [1, -1]) {
+    const n = new THREE.Mesh(lathe([[.55, 0], [.92, -.1], [1, -.3], [.9, -.7], [.4, -1], [0, -1.04]], e.r, e.l), m.eng), pr = propeller(e.p, e.blades, m);
+    n.position.set(side * b.x, b.y + e.l * .38, b.z - e.r * .55); pr.position.set(side * b.x, b.y + e.l * .38 + .08, b.z - e.r * .55); g.add(n, pr); ud.spin.push([pr, "y", .045 * side]); } }
+  if (e.mount === "nose") { const pr = propeller(e.p, e.blades, m); pr.position.set(0, len / 2 + .02, -R * .25); g.add(pr); ud.spin.push([pr, "y", .05]); }
+  ud.lowClean = lowest(g);
+  g.add(ud.gear = gearSet(f, root, m)); ud.lowGear = lowest(g);
+  const tip = at(1), lr = at(Math.min(1, (R + .6) / (w.span / 2)));
+  light(g, 0xff3344, [-tip.x, tip.y - tip.c * .3, tip.z], 7 * q); light(g, 0x33ff88, [tip.x, tip.y - tip.c * .3, tip.z], 7 * q); // steady nav lights
+  light(g, 0xffffff, [0, -len / 2, R * f.up * .8], 5 * q);
+  ud.beacons.push(light(g, 0xff2020, [0, root.y - root.c * .3, R + .1], 9 * q), light(g, 0xff2020, [0, root.y, -R - .1], 9 * q));
+  ud.strobes.push(light(g, 0xffffff, [-tip.x - .2, tip.y - tip.c * .5, tip.z], 14 * q), light(g, 0xffffff, [tip.x + .2, tip.y - tip.c * .5, tip.z], 14 * q));
+  for (const s of [1, -1]) ud.landing.push(light(g, 0xfff4dc, [s * lr.x, lr.y + .1, lr.z], 12 * q));
 }
+function heli(g, ud) {
+  const m = ud.m, rotor = new THREE.Group(), tail = new THREE.Group();
+  g.add(blob(m.body, [1.05, 2.2, 1.15], [0, 1.4, 0]), blob(m.body, [.6, 1.3, .45], [0, .6, 1]));
+  const glass = new THREE.Mesh(new THREE.SphereGeometry(1.01, 24, 14, 0, 2 * Math.PI, 0, Math.PI * .36), m.glass); // the cap around +Y is the nose bubble
+  glass.scale.set(1.05, 2.2, 1.15); glass.position.set(0, 1.4, .12); g.add(glass);
+  const boom = new THREE.Mesh(new THREE.CylinderGeometry(.35, .16, 6.6, 12), m.body); boom.position.set(0, -3.9, .35); g.add(boom);
+  finMesh(g, { h: 1.5, root: 1.1, tip: .6, sweep: 30, y: -6.5, z: .35 }, m.fin);
+  wingMesh(g, { span: 2.4, root: .6, tip: .45, sweep: 10, y: -5.4, z: .35, th: .1 }, m.fin);
+  const blade = new THREE.BoxGeometry(5.3, .32, .06).translate(2.65, 0, 0);
+  for (let i = 0; i < 4; i++) { const b = new THREE.Mesh(blade, m.tyre); b.rotation.z = i * Math.PI / 2; rotor.add(b); }
+  rotor.add(new THREE.Mesh(new THREE.CircleGeometry(5.4, 40), m.disc)); rotor.position.set(0, 1.2, 1.85);
+  const tb = new THREE.BoxGeometry(.04, .14, 1.25).translate(0, 0, .6);
+  for (const a of [0, Math.PI]) { const b = new THREE.Mesh(tb, m.tyre); b.rotation.x = a; tail.add(b); }
+  tail.position.set(.3, -7, 1.05);
+  g.add(rotor, tail, rod([0, 1.2, 1.2], [0, 1.2, 1.85], .1, m.metal));
+  for (const s of [1, -1]) g.add(rod([s * .85, -1.1, -1.65], [s * .85, 2.6, -1.65], .06, m.metal), rod([s * .85, 2.6, -1.65], [s * .85, 3.1, -1.35], .06, m.metal),
+    rod([s * .45, .2, -.9], [s * .85, .2, -1.65], .05, m.metal), rod([s * .45, 2, -.9], [s * .85, 2, -1.65], .05, m.metal));
+  ud.spin.push([rotor, "z", .025], [tail, "x", .06]);
+  ud.lowClean = ud.lowGear = lowest(g);
+  light(g, 0xff3344, [-1.2, -5.6, .35], 1.2); light(g, 0x33ff88, [1.2, -5.6, .35], 1.2); light(g, 0xffffff, [0, -7.25, .4], 1);
+  ud.beacons.push(light(g, 0xff2020, [0, -1.2, .8], 1.8));
+}
+function sleigh(g, ud) {
+  const P = c => new THREE.MeshPhongMaterial({ color: c, shininess: 40, side: THREE.DoubleSide });
+  const red = P(0xb3121f), gold = P(0xd4af37), fur = P(0x6b4423), dark = P(0x2a1a10), sack = P(0x8b5a2b), sy = -5.5;
+  g.add(block(red, [1.6, 2.4, .8], [0, sy, 0]), block(red, [1.6, .3, 1.3], [0, sy - 1.05, .5]), block(gold, [1.7, 2.5, .08], [0, sy, .42]), blob(sack, [.65, .65, .6], [0, sy - .45, .85]));
+  const curl = block(red, [1.6, .3, .9], [0, sy + 1.25, .35]); curl.rotation.x = -.45; g.add(curl);
+  for (const s of [1, -1]) g.add(rod([s * .7, sy - 1.4, -.75], [s * .7, sy + 1.4, -.75], .06, gold), rod([s * .7, sy + 1.4, -.75], [s * .7, sy + 1.9, -.3], .06, gold),
+    rod([s * .7, sy - .8, -.75], [s * .7, sy - .8, -.35], .04, gold), rod([s * .7, sy + .8, -.75], [s * .7, sy + .8, -.35], .04, gold));
+  const legGeo = new THREE.CylinderGeometry(.05, .04, .6, 6).translate(0, -.3, 0).rotateX(Math.PI / 2); // hangs from its hip, so it swings
+  const deer = (x, y, rudolph) => {
+    g.add(blob(fur, [.3, .7, .32], [x, y, 0]), blob(fur, [.16, .28, .16], [x, y + .8, .45]), rod([x, y + .5, .15], [x, y + .75, .4], .1, fur));
+    for (const s of [1, -1]) g.add(rod([x + s * .07, y + .75, .58], [x + s * .3, y + .6, .95], .025, dark), rod([x + s * .2, y + .66, .8], [x + s * .3, y + .85, .95], .02, dark));
+    for (const [lx, ly] of [[-.15, .45], [.15, .45], [-.15, -.45], [.15, -.45]]) { const l = new THREE.Mesh(legGeo, fur); l.position.set(x + lx, y + ly, -.15); g.add(l); ud.legs.push(l); }
+    if (rudolph) light(g, 0xff2a1a, [x, y + 1.1, .45], 1.1);
+  };
+  for (let i = 0; i < 4; i++) for (const s of [1, -1]) deer(s * .55, sy + 3.2 + i * 2.4, false);
+  deer(0, sy + 3.2 + 4 * 2.4, true);
+  const reins = new THREE.LineBasicMaterial({ color: 0xd4af37 });
+  for (const s of [1, -1]) g.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(s * .4, sy + 1.3, .4), new THREE.Vector3(s * .2, sy + 3.2 + 4 * 2.4, .2)]), reins));
+  ud.lowClean = ud.lowGear = lowest(g);
+}
+
+function buildModel(fam) {
+  const g = new THREE.Group(), f = FAMILY[fam];
+  const ud = g.userData = { f, m: mats(), len: f.len, span: f.span ?? f.wing.span, fixedGear: !!f.fixedGear, gear: null, spin: [], legs: [], beacons: [], strobes: [], landing: [] };
+  (fam === "heli" ? heli : fam === "sleigh" ? sleigh : airliner)(g, ud);
+  g.traverse(o => o.frustumCulled = false); // the layer's projection isn't one three.js can cull against
+  return g;
+}
+// Paint the fuselage: livery colors, cabin windows (a matching glow map lights them at night), doors, windscreen and the airline's name
+function paintSkin(f, L, text, m) {
+  const { len, R } = f, W = 512, H = 2048, c = m.skinCv.getContext("2d"), gw = m.glowCv.getContext("2d");
+  const circ = 2 * Math.PI * R, pxL = H / len, pxC = W / circ, Y = y => (.5 - y / len) * H, nl = R * f.nose, glass = "#1a2230";
+  c.fillStyle = hexCss(L.body); c.fillRect(0, 0, W, H); gw.fillStyle = "#000"; gw.fillRect(0, 0, W, H);
+  if (L.belly) { c.fillStyle = hexCss(L.belly); c.fillRect(W * .29, 0, W * .42, H); }
+  const du = .3 / circ; // the window line sits 30 cm above the widest point
+  if (f.ga) { c.fillStyle = glass; for (const u of [.25 - du, .75 + du]) c.fillRect((u - .07) * W, Y(len / 2 - nl - .2), .14 * W, (len * .3) * pxL); }
+  else {
+    const [wh, ww, step] = f.win, yA = len / 2 - nl - R * 1.1, yB = -len / 2 + len * f.cone + R * .3;
+    for (const u of [.25 - du, .75 + du]) {
+      for (let y = yA - 1.6; y > yB + 1.2; y -= step) for (const [x, col] of [[c, glass], [gw, "#ffd6a0"]]) {
+        x.fillStyle = col; x.beginPath(); x.ellipse(u * W, Y(y), wh * pxC / 2, ww * pxL / 2, 0, 0, 2 * Math.PI); x.fill(); }
+      c.strokeStyle = "rgba(0,0,0,.3)"; c.lineWidth = 2;
+      for (const y of [yA - .5, yB + .4]) c.strokeRect(u * W - .95 * pxC, Y(y) - .42 * pxL, 1.9 * pxC, .84 * pxL); // doors
+    }
+  }
+  const yF = len / 2 - nl * .3, yR = len / 2 - nl * .75; // windscreen, split into panes by thin frames
+  for (const s of [0, 1]) { const U = u => (s ? 1 - u : u) * W;
+    c.fillStyle = glass; c.beginPath(); for (const [u, y] of [[.012, yF], [.15, yF - nl * .05], [.2, yR], [.012, yR + nl * .05]]) c.lineTo(U(u), Y(y)); c.fill();
+    c.strokeStyle = hexCss(L.body); c.lineWidth = 3; for (const u of [.07, .13]) { c.beginPath(); c.moveTo(U(u), Y(yF)); c.lineTo(U(u), Y(yR)); c.stroke(); } }
+  if (text) {
+    const lum = k => .3 * (k >> 16 & 255) + .59 * (k >> 8 & 255) + .11 * (k & 255), hm = R * .38, dt = du + ((f.win?.[0] ?? .4) / 2 + .3 + hm / 2) / circ;
+    c.fillStyle = hexCss(lum(L.body) > 150 ? (Math.abs(lum(L.tail) - lum(L.body)) > 60 ? L.tail : L.eng) : 0xffffff);
+    c.font = `700 ${hm * pxC}px B612, sans-serif`; c.textAlign = "center"; c.textBaseline = "middle";
+    // reads tail→nose on the right side and nose→tail on the left, as painted on real aircraft; scale evens out the texture's stretch
+    for (const [u, a] of [[.25 - dt, -Math.PI / 2], [.75 + dt, Math.PI / 2]]) { c.save(); c.translate(u * W, Y(len * .14)); c.rotate(a); c.scale(pxL / pxC, 1); c.fillText(text, 0, 0, len * .34 * pxC); c.restore(); }
+  }
+  m.skin.map.needsUpdate = m.skin.emissiveMap.needsUpdate = true;
+}
+function paintModel(model, cs) {
+  const { f, m } = model.userData, own = LIVERY[cs.slice(0, 3)], L = { ...NEUTRAL, ...own };
+  m.body.color.set(L.body); m.belly.color.set(L.belly ?? L.body); m.fin.color.set(L.tail); m.eng.color.set(L.eng);
+  if (f.wingBody) m.wing.color.set(L.body);
+  if (f.R) paintSkin(f, L, own?.body ? own.name.replace(/ (Air ?Lines|Airlines)$/i, "").toUpperCase() : "", m);
+}
+// show the model for this family in this airline's paint; models are cached, so switching flights doesn't rebuild them
+function dress(fam, cs) {
+  const key = fam + cs.slice(0, 3);
+  if (three.dressed !== key) {
+    const model = three.models[fam] ??= buildModel(fam);
+    paintModel(model, cs); three.plane.clear(); three.plane.add(model); three.plane.userData = model.userData; three.dressed = key;
+  }
+  return three.plane.userData;
+}
+function animate(ud, t, gearDown, night) {
+  ud.beacons.forEach(b => b.material.opacity = t % 1200 < 120 ? 1 : .08);
+  ud.strobes.forEach((s, i) => s.material.opacity = (t + i * 80) % 1500 < 70 ? 1 : 0);
+  if (ud.gear) ud.gear.visible = gearDown;
+  ud.landing.forEach(s => s.visible = gearDown);
+  for (const [o, ax, w] of ud.spin) o.rotation[ax] = t * w % (2 * Math.PI);
+  ud.legs.forEach((l, i) => l.rotation.x = Math.sin(t * .012 + (i % 2) * Math.PI) * .5);
+  ud.m.skin.emissiveIntensity = night ? 1.1 : 0;
+}
+function shadowTex() { const cv = canvas(128, 128), x = cv.getContext("2d"); x.filter = "blur(3px)"; x.fillStyle = "#000";
+  x.fillRect(58, 6, 12, 116); x.fillRect(8, 46, 112, 16); x.fillRect(38, 104, 52, 9); return new THREE.CanvasTexture(cv); } // a generic top-down silhouette
+
+function paintPlane(cs) { $("csLbl").textContent = LIVERY[cs.slice(0, 3)]?.name || "Flight"; three.dressed = null; }
 
 /* =========================================================== data */
 const api = path => path === "callsign/SANTA" ? Promise.resolve({ ac: [santa()] }) : fetch("/api/v2/" + path).catch(() => { throw Error("server.py isn't running"); }).then(r => {
@@ -1596,16 +1846,22 @@ function frame(t) {
     // in chase/orbit the map's zoom is for the ground far below; the aircraft's on-screen scale is S.view.zoom
     const z = S.cam === "chase" || S.cam === "orbit" ? S.view.zoom : map.getZoom(), p = toLocal(S.disp.lat, S.disp.lon, S.disp.alt), mpp = 40075016.686 * Math.cos(rad(S.disp.lat)) / (512 * 2 ** z);
     const px = S.cam === "chase" ? 150 : S.cam === "orbit" ? 130 : 54;
-    const trueSc = (CAT_LEN[S.fix?.raw.category] ?? 40) / 47;  // real length / the model's 47 m
-    const fixedSc = Math.max(trueSc, px * mpp / 47), tz = Math.min(1, Math.max(0, (z - 14) / 2.5)); // tz: 0 at zoom 14 → 1 at 16.5
+    const look = aircraftFor(S.fix?.raw ?? {}), ud = dress(look.fam, S.cs);
+    const trueSc = look.len / ud.len;  // real length / the model's
+    const fixedSc = Math.max(trueSc, px * mpp / ud.len), tz = Math.min(1, Math.max(0, (z - 14) / 2.5)); // tz: 0 at zoom 14 → 1 at 16.5
     const sc = fixedSc ** (1 - tz) * trueSc ** tz;  // blend in log space so the size change feels even
-    // keep the wheels on the ground, including on raised 3D terrain (the model's lowest point is 3.4 m below its centre)
-    const groundM = map.getTerrain() ? map.queryTerrainElevation([S.disp.lon, S.disp.lat]) ?? 0 : 0;
-    p.z = Math.max(p.z, toLocal(S.disp.lat, S.disp.lon, groundM / .3048 / S.vscale).z + 3.4 * sc);
+    // shortcut: barometric altitude, not height above the airport, so at high airports the gear comes down late; use the destination's elevation if that shows
+    const gearDown = ud.fixedGear || !S.fix || S.fix.onGround || S.disp.alt < 2000;
+    // keep the wheels (or belly) on the ground, including on raised 3D terrain
+    const groundM = map.getTerrain() ? map.queryTerrainElevation([S.disp.lon, S.disp.lat]) ?? 0 : 0, gz = toLocal(S.disp.lat, S.disp.lon, groundM / .3048 / S.vscale).z;
+    p.z = Math.max(p.z, gz + (gearDown ? ud.lowGear : ud.lowClean) * sc);
     Object.assign(three.plane.position, p); three.plane.scale.setScalar(sc);
     three.plane.rotation.set(rad(S.pitch), rad(S.bank), -rad(S.hdg));
-    const ud = three.plane.userData;
-    ud.beacon.material.opacity = t % 1200 < 120 ? 1 : .08; ud.strobes.forEach((s, i) => s.material.opacity = (t + i * 80) % 1500 < 70 ? 1 : 0);
+    animate(ud, t, gearDown, sunElev(S.disp, Date.now()) < -4);
+    // a soft shadow underneath while it's near the ground
+    const fade = 1 - (p.z - gz - ud.lowGear * sc) / (ud.len * sc * 2), sh = three.shadow;
+    sh.visible = fade > 0 && S.cam !== "cockpit"; sh.position.set(p.x, p.y, gz + .2 * sc); sh.scale.set(ud.span * sc, ud.len * sc, 1);
+    sh.rotation.z = -rad(S.hdg); sh.material.opacity = .45 * Math.min(1, fade);
     const dp = three.drop.geometry.attributes.position, dl = three.drop.geometry.attributes.lineDistance; // update in place: no per-frame GPU buffers
     dp.setXYZ(0, p.x, p.y, p.z); dp.setXYZ(1, p.x, p.y, 0); dp.needsUpdate = true; dl.setX(1, p.z); dl.needsUpdate = true;
     three.drop.material.dashSize = 6 * mpp; three.drop.material.gapSize = 5 * mpp;
@@ -1613,7 +1869,16 @@ function frame(t) {
     three.plane.visible = three.drop.visible = three.ring.visible = S.cam !== "cockpit"; // the camera is inside it
     if (conNew) three.rebuildContrail(mpp, t);
     three.updateTail(); // keep the curtain joined to the moving aircraft
-  } else if (three.plane) three.plane.visible = three.drop.visible = three.ring.visible = false;
+  } else if (three.plane) three.plane.visible = three.drop.visible = three.ring.visible = three.shadow.visible = false;
+  // MapLibre draws an HTML marker even when its point is behind the camera, mirrored up into the sky in front: hide those
+  if (aptMarkers.length) {
+    const cam = map.getFreeCameraOptions().position, b = rad(map.getBearing()), pt = rad(map.getPitch());
+    for (const mk of aptMarkers) {
+      const q = maplibregl.MercatorCoordinate.fromLngLat(mk.getLngLat()), dx = q.x - cam.x, dy = q.y - cam.y;
+      const ahead = (dx * Math.sin(b) - dy * Math.cos(b)) * Math.sin(pt) + cam.z * Math.cos(pt); // distance along the view direction
+      mk.getElement().style.visibility = ahead > .02 * Math.hypot(dx, dy, cam.z) ? "" : "hidden";
+    }
+  }
   // instruments
   const f = S.fix;
   if (HT) drawHeading(S.disp ? S.hdg : (map.getBearing() + 360) % 360);
