@@ -75,6 +75,8 @@ python3 server.py
 
 Then open http://localhost:8787. Needs Python 3.8+ and `curl`. Set `HOST=0.0.0.0` to allow other machines to connect.
 
+`python3 test_server.py` checks the server (it uses a stand-in for the data sources, so it needs no network).
+
 ## Data sources
 
 - Positions: [adsb.fi](https://adsb.fi) open data (non-commercial use), falling back to [adsb.lol](https://adsb.lol)
