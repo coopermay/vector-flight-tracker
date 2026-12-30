@@ -110,26 +110,28 @@ button, input { font: inherit; color: inherit }
 .btn { background: transparent; border: 1px solid var(--cyan); color: var(--cyan); padding: 7px 11px; font: 700 11px var(--f-num); letter-spacing: .12em; cursor: pointer; text-transform: uppercase }
 .btn:hover { background: rgba(60,220,255,.1) }
 .btn.on { background: var(--cyan); color: var(--ink) }
-#status, #ffMsg { color: var(--dim); font-size: 12px; min-height: 1.35em }
-/* flight finder: opens under the search box, in the space the flight details use otherwise */
-#ffOpen { justify-self: start; background: none; border: 0; padding: 0; color: var(--cyan); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer }
+#status, .fmsg { color: var(--dim); font-size: 12px; min-height: 1.35em }
+.links { display: flex; flex-wrap: wrap; gap: 4px 18px }
+/* flight finder and plane types: open under the search box, in the space the flight details use otherwise */
+.flink { justify-self: start; background: none; border: 0; padding: 0; color: var(--cyan); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer }
 #board.finding .more { display: none }
 #board.finding #find { display: flex; flex-direction: column; min-height: 0 }
-#board.finding #find > :not(#ffList) { flex: none } /* only the results give way and scroll */
-#board.finding #ffOpen { align-self: start }
-#find #ff { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: end }
-#ff label { display: grid; gap: 3px }
-#ff input { width: 100%; min-width: 0; height: 36px; background: #070c16; border: 1px solid var(--rule); padding: 0 10px; font-size: 14px }
-#ff .btn { height: 36px }
-#ffList { overflow-y: auto; min-height: 0; display: grid; gap: 4px; align-content: start }
-#ffList button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; text-align: left; background: rgba(60,220,255,.04); border: 1px solid var(--rule); padding: 7px 10px; cursor: pointer }
-#ffList button:hover { border-color: var(--cyan) }
-#ffList b { font: 700 14px var(--f-num); letter-spacing: .04em }
-#ffList b + b { color: var(--green); text-align: right }
-#ffList span { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-#ffList p { margin: 6px 0 2px; color: var(--dim); font-size: 12px }
-#ffList .idle { display: flex; flex-wrap: wrap; gap: 4px }
-#ffList .idle button { display: block; padding: 4px 7px; font: 12px var(--f-num) }
+#board.finding #find > :not(.flist) { flex: none } /* only the results give way and scroll */
+#board.finding .flink { align-self: start }
+#find .fform { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: end }
+.fform label { display: grid; gap: 3px }
+.fform :is(input, select) { width: 100%; min-width: 0; height: 36px; background: #070c16; border: 1px solid var(--rule); padding: 0 10px; font-size: 14px }
+.fform .btn { height: 36px }
+.flist { overflow-y: auto; min-height: 0; display: grid; gap: 4px; align-content: start }
+.flist button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; text-align: left; background: rgba(60,220,255,.04); border: 1px solid var(--rule); padding: 7px 10px; cursor: pointer }
+.flist button:hover { border-color: var(--cyan) }
+.flist b { font: 700 14px var(--f-num); letter-spacing: .04em }
+.flist b + b { color: var(--green); text-align: right }
+.flist span { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.flist span + span { text-align: right }
+.flist p { margin: 6px 0 2px; color: var(--dim); font-size: 12px }
+.flist .idle { display: flex; flex-wrap: wrap; gap: 4px }
+.flist .idle button { display: block; padding: 4px 7px; font: 12px var(--f-num) }
 
 #radar { display: grid; grid-template-columns: 120px auto; gap: 2px 12px; align-content: center; align-items: center; padding: 10px 14px 10px 10px;
   background: var(--glass); border: 1px solid var(--rule); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px) }
@@ -228,9 +230,9 @@ body.live-cam #exFull, body.live-cam #exStart { backdrop-filter: none; -webkit-b
   #ctrl::-webkit-scrollbar { display: none }
   .seg { flex: none }
   .seg .lbl { display: none }
-  .btn, .seg .btn, #ff input, #ffList .idle button { min-height: 40px; padding: 0 13px }
-  #ffOpen { min-height: 32px }
-  #q, #ff input { font-size: 16px } /* under 16px, iPhones zoom the whole page in when the box is tapped */
+  .btn, .seg .btn, .fform :is(input, select), .flist .idle button { min-height: 40px; padding: 0 13px }
+  .flink { min-height: 32px }
+  #q, .fform :is(input, select) { font-size: 16px } /* under 16px, iPhones zoom the whole page in when the box is tapped */
   #explore { top: calc(104px + env(safe-area-inset-top, 0px)); bottom: auto; left: 8px; right: 8px; transform: none; width: auto; justify-items: end }
   #exFull { padding: 10px 12px }
   #exText { font-size: 14px }
@@ -308,16 +310,25 @@ body.live-cam #exFull, body.live-cam #exStart { backdrop-filter: none; -webkit-b
   <div class="sec" id="find">
     <form id="f"><input id="q" placeholder="UA 782" aria-label="Flight number" autocomplete="off" spellcheck="false"><button class="btn">Track</button></form>
     <div id="status" role="status"></div>
-    <button id="ffOpen" type="button" aria-expanded="false" aria-controls="ff">Don't know the number?</button>
-    <form id="ff" hidden>
+    <div class="links">
+      <button class="flink" id="ffOpen" type="button" aria-expanded="false" aria-controls="ff">Don't know the number?</button>
+      <button class="flink" id="pfOpen" type="button" aria-expanded="false" aria-controls="pf">Browse plane types</button>
+    </div>
+    <form class="fform" id="ff" hidden>
       <label><span class="lbl">From</span><input id="ffFrom" list="apts" placeholder="City or code" autocomplete="off" spellcheck="false"></label>
       <label><span class="lbl">To</span><input id="ffTo" list="apts" placeholder="City or code" autocomplete="off" spellcheck="false"></label>
       <label><span class="lbl">Lands (your time)</span><input id="ffTime" type="time"></label>
       <button class="btn">Find</button>
     </form>
     <datalist id="apts"></datalist>
-    <div id="ffMsg" role="status" hidden></div>
-    <div id="ffList" hidden></div>
+    <div class="fmsg" id="ffMsg" role="status" hidden></div>
+    <div class="flist" id="ffList" hidden></div>
+    <form class="fform" id="pf" hidden>
+      <label><span class="lbl">Maker</span><select id="pfMaker"></select></label>
+      <label><span class="lbl">Model</span><select id="pfModel" disabled></select></label>
+    </form>
+    <div class="fmsg" id="pfMsg" role="status" hidden></div>
+    <div class="flist" id="pfList" hidden></div>
   </div>
 
   <div class="sec flaps more">
@@ -622,6 +633,15 @@ map.once("style.load", () => {
       "text-field": ["step", ["zoom"], "", 6, ["get", "cs"]], "text-font": ["Noto Sans Regular"], "text-size": 9, "text-offset": [0, 1.4], "text-letter-spacing": .1 },
     paint: { "icon-color": ["interpolate", ["linear"], ["get", "alt"], 0, "#2a7f99", 40000, "#bff4ff"], "icon-opacity": .75,
       "text-color": "rgba(200,230,255,.65)", "text-halo-color": "#02040a", "text-halo-width": 1 } });
+  // every plane of one type, from "Browse plane types": amber, and each one can be clicked
+  map.addSource("fleet", { type: "geojson", data: fc() });
+  map.addLayer({ id: "fleet", type: "symbol", source: "fleet",
+    layout: { "icon-image": "ac", "icon-size": ["interpolate", ["linear"], ["zoom"], 1, .5, 6, .95], "icon-rotate": ["get", "track"], "icon-rotation-alignment": "map", "icon-allow-overlap": true,
+      "text-field": ["step", ["zoom"], "", 5, ["get", "cs"]], "text-font": ["Noto Sans Regular"], "text-size": 10, "text-offset": [0, 1.5], "text-optional": true },
+    paint: { "icon-color": C.amber, "text-color": "#ffe2ad", "text-halo-color": "#02040a", "text-halo-width": 1.2 } });
+  map.addLayer({ id: "fleet-hit", type: "circle", source: "fleet", paint: { "circle-radius": 13, "circle-opacity": .01 } }); // a target big enough for a finger
+  map.on("click", "fleet-hit", e => { const f = e.features.find(f => VALID.test(f.properties.cs)); if (f) go(f.properties.cs); });
+  for (const [ev, c] of [["mouseenter", "pointer"], ["mouseleave", ""]]) map.on(ev, "fleet-hit", () => map.getCanvas().style.cursor = c);
   map.addSource("sun", { type: "geojson", data: nightGeo(new Date()) });
   map.addLayer({ id: "night-shade", type: "fill", source: "sun", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#000a1c", "fill-opacity": .18 } }, "states");
   map.addLayer({ id: "terminator", type: "line", source: "sun", filter: ["==", ["geometry-type"], "LineString"],
@@ -1223,7 +1243,7 @@ const VALID = /^[A-Z0-9]{2,8}$/; // what the server accepts as a callsign
 function go(typed) { // track what someone typed or put in the address bar
   const cs = toCallsign(typed);
   if (!VALID.test(cs)) return status("That doesn't look like a flight number. Try something like UA 782.");
-  stopExplore(); track(cs);
+  showPanel(null); stopExplore(); track(cs);
 }
 const hashCs = () => { let h = location.hash.slice(1); try { h = decodeURIComponent(h); } catch {} return toCallsign(h); }; // "#UA 782" arrives as "UA%20782"
 addEventListener("hashchange", () => { const h = hashCs(); if (h && h !== S.cs) go(h); }); // back/forward, or an edited address
@@ -1387,8 +1407,14 @@ function matchFlights({ routes, ac }, from, to, time) { // the found aircraft th
     return [{ cs, leg, eta, where: eta ? "" : left < 15 ? "Landed" : dist(f, leg.o) < 15 ? "Not left yet" : "On ground" }];
   }).sort((a, b) => !a.eta - !b.eta || (time ? Math.abs(a.eta - time) - Math.abs(b.eta - time) : a.eta - b.eta));
 }
+const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text }), airline = cs => LIVERY[cs.slice(0, 3)]?.name;
+function flightButton(cs, ...rest) { // a result: flight number, then the texts for top right, bottom left and bottom right
+  const b = el("button", ""), [tr, bl, br] = rest; b.type = "button"; b.onclick = () => go(cs);
+  b.append(el("b", cs)); if (rest.length) b.append(el("b", tr), el("span", bl), el("span", br));
+  return b;
+}
 async function findFlights() {
-  const run = ++ffRun, say = t => { if (run === ffRun) $("ffMsg").textContent = t; }, el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+  const run = ++ffRun, say = t => { if (run === ffRun) $("ffMsg").textContent = t; };
   $("ffList").replaceChildren(); say("Searching…");
   try {
     await loadAirports();
@@ -1400,32 +1426,92 @@ async function findFlights() {
     const j = await getJson(`/find/${codes(from)}/${codes(to)}`);
     if (run !== ffRun) return; // a newer search is running
     const rows = matchFlights(j, from, to, time), shown = rows.slice(0, 40), flying = rows.filter(r => r.eta).length;
-    const pick = (b, cs) => { b.type = "button"; b.onclick = () => { showFinder(false); go(cs); }; return b; };
     $("ffList").append(...shown.map(({ cs, leg, eta, where }) => {
-      const b = pick(document.createElement("button"), cs), mins = Math.round((eta - Date.now()) / 60e3);
-      b.append(el("b", cs), el("b", eta ? `~${fmtTime(new Date(eta))}` : where),
-        el("span", `${leg.o.iata} → ${leg.d.iata}${LIVERY[cs.slice(0, 3)] ? ` · ${LIVERY[cs.slice(0, 3)].name}` : ""}`), el("span", eta ? `lands in ${mins >= 60 ? `${Math.floor(mins / 60)}h ` : ""}${mins % 60}m` : ""));
-      return b;
+      const mins = Math.round((eta - Date.now()) / 60e3);
+      return flightButton(cs, eta ? `~${fmtTime(new Date(eta))}` : where, `${leg.o.iata} → ${leg.d.iata}${airline(cs) ? ` · ${airline(cs)}` : ""}`, eta ? `lands in ${mins >= 60 ? `${Math.floor(mins / 60)}h ` : ""}${mins % 60}m` : "");
     }));
     // with both ends known the list is short enough to be useful: the other flight numbers on this route
     const seen = new Set(rows.map(r => r.cs)), idle = from.length && to.length ? Object.keys(j.routes).filter(c => !seen.has(c)).slice(0, 60) : [];
     if (idle.length) {
-      const box = el("div", ""); box.className = "idle"; box.append(...idle.map(c => pick(el("button", c), c)));
+      const box = el("div", ""); box.className = "idle"; box.append(...idle.map(c => flightButton(c)));
       $("ffList").append(el("p", "Also fly this route, but not seen on it right now. Departure times aren't available; pick one to wait for it."), box);
     }
     say(`${flying || "None"} in the air now${rows.length > shown.length ? `, showing the ${shown.length} ${time ? "closest to your time" : "landing soonest"}` : flying > 1 ? time ? ", closest to your time first" : ", landing soonest first" : ""}.`);
   } catch (e) { say(`The search didn't work (${e.message}). Try again in a moment.`); }
 }
-function showFinder(open) {
-  $("board").classList.toggle("finding", open); $("ffOpen").setAttribute("aria-expanded", open);
-  $("ffOpen").textContent = open ? "Close flight finder" : "Don't know the number?";
-  for (const id of ["ff", "ffMsg", "ffList"]) $(id).hidden = !open;
-  if (open) { loadAirports().catch(() => {}); $("ffFrom").focus(); } // if this fails, Find tries again and says why
+const PANELS = { ff: ["Don't know the number?", "Close flight finder"], pf: ["Browse plane types", "Close plane types"] };
+function showPanel(open) { // "ff" (flight finder), "pf" (plane types) or null; they share the space of the flight details
+  $("board").classList.toggle("finding", !!open);
+  for (const [id, [label, close]] of Object.entries(PANELS)) {
+    const on = id === open; $(id + "Open").textContent = on ? close : label; $(id + "Open").setAttribute("aria-expanded", on);
+    for (const part of [id, id + "Msg", id + "List"]) $(part).hidden = !on;
+  }
+  clearInterval(fleetTimer); fleetRun++; setFleet([]);
+  if (open) stopExplore(); // the tour would keep moving the map
+  if (open === "ff") { loadAirports().catch(() => {}); $("ffFrom").focus(); } // if this fails, Find tries again and says why
+  if (open === "pf") $("pfModel").value ? showFleet() : $("pfMaker").focus();
 }
+for (const id of Object.keys(PANELS)) $(id + "Open").onclick = () => showPanel($(id).hidden ? id : null);
 for (const id of ["ffFrom", "ffTo"]) $(id).oninput = e => // only the matches: the browser freezes for 20 s on a list of all 3,700
   $("apts").replaceChildren(...places(e.target.value).map(a => new Option(`${a.name}, ${a.country}`, `${a.location} (${a.iata})`)));
-$("ffOpen").onclick = () => showFinder($("ff").hidden);
 $("ff").onsubmit = e => { e.preventDefault(); findFlights(); };
+
+/* =========================================================== plane types: every plane of one model that's flying */
+// Model name=type designators, by maker (today's owner of the design, or the name people know it by)
+const MAKERS = {
+  Airbus: "A220-100=BCS1, A220-300=BCS3, A300=A306, A310=A310, A318=A318, A319=A319, A319neo=A19N, A320=A320, A320neo=A20N, A321=A321, A321neo=A21N, A330-200=A332, A330-300=A333, A330-800neo=A338, A330-900neo=A339, A340-300=A343+A342, A340-600=A346+A345, A350-900=A359, A350-1000=A35K, A380=A388, A400M=A400, Beluga=A3ST+A337",
+  Boeing: "717=B712, 727=B721+B722, 737-200=B732, 737-300/400/500=B733+B734+B735, 737-600=B736, 737-700=B737, 737-800=B738, 737-900=B739, 737 MAX 7=B37M, 737 MAX 8=B38M, 737 MAX 9=B39M, 737 MAX 10=B3XM, 747-200/300=B741+B742+B743+B74S, 747-400=B744+BLCF, 747-8=B748, 757-200=B752, 757-300=B753, 767-200=B762, 767-300=B763, 767-400=B764, 777-200=B772, 777-200LR/F=B77L, 777-300=B773, 777-300ER=B77W, 777X=B778+B779, 787-8=B788, 787-9=B789, 787-10=B78X",
+  "McDonnell Douglas": "DC-9=DC93+DC95, DC-10=DC10, MD-11=MD11, MD-80=MD81+MD82+MD83+MD87+MD88, MD-90=MD90",
+  Embraer: "ERJ-135/140=E135+E140, ERJ-145=E145+E45X, E170=E170, E175=E75L+E75S, E190=E190, E195=E195, E190-E2=E290, E195-E2=E295, Phenom 100=E50P, Phenom 300=E55P, Legacy 450/Praetor 500=E545, Legacy 500/Praetor 600=E550, Legacy 600=E35L",
+  Bombardier: "CRJ100/200=CRJ1+CRJ2, CRJ700=CRJ7, CRJ900=CRJ9, CRJ1000=CRJX, Challenger 300=CL30, Challenger 350=CL35, Challenger 600=CL60, Global 5000=GL5T, Global Express/6000=GLEX, Global 7500=GL7T",
+  "ATR and De Havilland": "ATR 42=AT43+AT45+AT46, ATR 72=AT72+AT75+AT76, Dash 8-100/200=DH8A+DH8B, Dash 8-300=DH8C, Dash 8-400=DH8D, Twin Otter=DHC6",
+  "Other airliners": "Comac C919=C919, Sukhoi Superjet=SU95, Fokker 70/100=F70+F100, BAe 146/Avro RJ=B461+B462+B463+RJ85+RJ1H, Saab 340=SF34, Saab 2000=SB20, Beech 1900=B190, Dornier 328=D328, Embraer Brasilia=E120, Jetstream=JS31+JS41, Metroliner=SW4",
+  Cessna: "120/140=C140, 150/152=C150+C152, 170=C170, 172 Skyhawk=C172+C72R, 177 Cardinal=C177+C77R, 180/185=C180+C185, 182 Skylane=C182+C82R+C82S+C82T, 206 Stationair=C206+T206, 208 Caravan=C208, 210 Centurion=C210+T210+P210, 310=C310, 340=C340, 402=C402, 414/421=C414+C421, Conquest=C425+C441",
+  "Cessna Citation": "Citation I=C500+C501, II/Bravo=C550+C551+C55B, V/Ultra/Encore=C560, Mustang=C510, CJ1/M2=C525+C25M, CJ2=C25A, CJ3=C25B, CJ4=C25C, Excel/XLS=C56X, III/VI/VII=C650, Sovereign=C680, Latitude=C68A, Longitude=C700, Citation X=C750",
+  Gulfstream: "GII/GIII=GLF2+GLF3, GIV/G450=GLF4, GV/G550=GLF5, G650=GLF6, G100/G150=ASTR+G150, G200=GALX, G280=G280, G500=GA5C, G600=GA6C, G700=GA7C, G800=GA8C",
+  Dassault: "Falcon 10=FA10, Falcon 20=FA20, Falcon 50=FA50, Falcon 900=F900, Falcon 2000=F2TH, Falcon 7X=FA7X, Falcon 8X=FA8X",
+  "Learjet, Hawker, Honda": "Learjet 31=LJ31, Learjet 35=LJ35, Learjet 40/45=LJ40+LJ45, Learjet 55=LJ55, Learjet 60=LJ60, Learjet 70/75=LJ70+LJ75, Hawker 800=H25B, Hawker 4000=HA4T, Beechjet/Hawker 400=BE40, Premier I=PRM1, HondaJet=HDJT, Eclipse 500=EA50",
+  Beechcraft: "Bonanza=BE33+BE35+BE36+B36T, Baron=BE55+BE58, Travel Air=BE95, Duchess=BE76, Musketeer/Sierra=BE23+BE24, King Air 90=BE9L, King Air 100=BE10, King Air 200=BE20, King Air 300=BE30, King Air 350=B350, T-34 Mentor=T34P",
+  Piper: "Cub=J3+PA18, Tri-Pacer=PA22, Cherokee/Warrior/Archer=P28A, Dakota=P28B, Arrow=P28R, Cherokee Six/Saratoga=PA32+P32R+P32T, Tomahawk=PA38, Comanche=PA24, Apache/Aztec=PA23+PA27, Twin Comanche=PA30, Navajo=PA31, Seneca=PA34, Seminole=PA44, Malibu/Mirage=PA46, Meridian/M500=P46T, M600/M700=M600+M700",
+  "Cirrus and Diamond": "Cirrus SR20=SR20, Cirrus SR22=SR22+S22T, Cirrus Vision Jet=SF50, Diamond DA20=DV20, Diamond DA40=DA40, Diamond DA42=DA42, Diamond DA50=DA50, Diamond DA62=DA62",
+  "Pilatus and Daher": "PC-12=PC12, PC-24=PC24, TBM 700=TBM7, TBM 850=TBM8, TBM 900=TBM9",
+  "Other small planes": "Mooney M20=M20P+M20T, Columbia/Corvalis=COL3+COL4, Grumman AA-1/AA-5=AA1+AA5, Van's RV=RV4+RV6+RV7+RV8+RV9+RV10+RV12+RV14, Partenavia P68=P68, Islander=BN2P, Avanti=P180, Mitsubishi MU-2=MU2, Navion=NAVI, Socata Tobago/Tampico=TOBA+TAMP, Aviat Husky=HUSK, CubCrafters=CC11+CC19",
+  Helicopters: "Airbus H120=EC20, Airbus H125=AS50+AS55, Airbus H130=EC30, Airbus H135=EC35, Airbus H145=EC45+BK17, Airbus H155=EC55+AS65, Airbus H160=H160, Bell 206=B06, Bell 212/412=B212+B412, Bell 407=B407, Bell 429=B429, Bell 505=B505, Robinson R22=R22, Robinson R44=R44, Robinson R66=R66, Leonardo A109=A109, Leonardo A119=A119, Leonardo A139=A139, Leonardo A169=A169, Leonardo A189=A189, MD 500=H500, Sikorsky S-76=S76, Sikorsky S-92=S92, Black Hawk=H60, Chinook=H47",
+  "Military and heavy cargo": "C-17 Globemaster=C17, C-130 Hercules=C130+C30J, C-5 Galaxy=C5M, KC-135/RC-135=K35R+R135, E-3 Sentry=E3TF+E3CF, E-6 Mercury=E6, P-8 Poseidon=P8, B-52=B52, V-22 Osprey=V22, Antonov An-124=A124, Ilyushin Il-76=IL76, CN-235/C-295=CN35+C295, C-27J Spartan=C27J, T-6 Texan II=TEX2",
+};
+const modelsOf = maker => (MAKERS[maker] ?? "").split(", ").filter(Boolean).map(s => { const [name, codes] = s.split("="); return { name, codes: codes.replaceAll("+", ",") }; });
+{ const all = Object.keys(MAKERS).flatMap(modelsOf).flatMap(m => m.codes.split(","));
+  console.assert(new Set(all).size === all.length && all.every(c => MODELS[c] || ["A3ST", "A337", "V22", "TEX2"].includes(c)), "plane types: each designator is listed once and is one we can draw"); }
+let fleetTimer = null, fleetRun = 0;
+const setFleet = list => map.getSource("fleet")?.setData(fc(list.map(a => ({ type: "Feature", geometry: { type: "Point", coordinates: [a.lon, a.lat] }, properties: { cs: a.cs, track: a.track || 0 } }))));
+async function showFleet(refresh = false) { // refresh: move the markers, but leave the list alone so it doesn't jump while someone reads it
+  const run = refresh ? fleetRun : ++fleetRun, codes = $("pfModel").value, say = t => $("pfMsg").textContent = t;
+  if (!refresh) { clearInterval(fleetTimer); setFleet([]); $("pfList").replaceChildren(); say(codes ? "Searching…" : ""); }
+  if (!codes || document.hidden) return;
+  if (!refresh) fleetTimer = setInterval(() => showFleet(true), 30000);
+  try {
+    const j = await getJson(`/type/${codes}`);
+    if (run !== fleetRun) return; // another model was picked, or the panel was closed
+    // planes that send no flight number are drawn, but live data is looked up by that number, so they can't be followed
+    const all = j.ac.map(a => ({ ...a, cs: (a.flight || "").trim() })), list = all.filter(a => VALID.test(a.cs)).sort((a, b) => a.cs < b.cs ? -1 : 1), shown = list.slice(0, 100);
+    setFleet(all);
+    say(all.length ? `${all.length.toLocaleString()} in the air now.${list.length ? ` Pick one on the map or below${list.length > shown.length ? ` (the first ${shown.length} are listed)` : ""}.` : ""}${all.length > list.length ? ` ${all.length - list.length} without a flight number can't be followed.` : ""}` : "None in the air right now.");
+    if (refresh) return;
+    $("pfList").append(...shown.map(a => flightButton(a.cs, typeof a.alt_baro === "number" ? `${a.alt_baro.toLocaleString()} ft` : "—", airline(a.cs) ?? (a.r && a.r !== a.cs ? a.r : "Private or other"), a.gs ? `${Math.round(a.gs)} kt` : "")));
+    if (!all.length) return;
+    setCam("free");
+    const b = new maplibregl.LngLatBounds(); for (const a of all) b.extend([a.lon, a.lat]);
+    const cam = map.cameraForBounds(b, { bearing: 0, maxZoom: 6, padding: innerWidth > 760 ? { left: 390, right: 60, top: 80, bottom: 190 } : { left: 20, right: 20, top: 110, bottom: innerHeight * .5 } });
+    map.flyTo({ ...(cam ?? { center: [0, 25], zoom: 1.2 }), pitch: 0, bearing: 0, elevation: 0, duration: REDUCED ? 0 : 2500, essential: true });
+  } catch (e) { if (run === fleetRun && !refresh) say(`The search didn't work (${e.message}). Pick the model again in a moment.`); }
+}
+$("pfMaker").append(new Option("Choose…", ""), ...Object.keys(MAKERS).map(m => new Option(m, m)));
+$("pfMaker").onchange = () => {
+  const l = modelsOf($("pfMaker").value); $("pfModel").disabled = !l.length;
+  $("pfModel").replaceChildren(new Option("Choose…", ""), ...l.map(m => new Option(m.name, m.codes))); showFleet();
+};
+$("pfModel").onchange = () => showFleet();
+$("pf").onsubmit = e => e.preventDefault();
 
 /* =========================================================== explore: with nothing tracked, tour interesting live flights */
 // Busy skies with good receiver coverage. Gander and Shannon catch North Atlantic traffic before it leaves radio range.
@@ -1544,7 +1630,7 @@ function stopExplore() {
   ex.on = false; ex.run++; clearTimeout(ex.timer);
   $("exFull").hidden = true; $("exStart").hidden = false;
 }
-$("exStart").onclick = startExplore;
+$("exStart").onclick = () => { showPanel(null); startExplore(); };
 $("exNext").onclick = () => exploreNext(true);
 $("exFollow").onclick = () => { // keep this flight: it becomes an ordinary tracked flight
   const cs = S.cs; stopExplore(); if (!cs) return;
@@ -2214,7 +2300,7 @@ function boot() {
   if (VALID.test(hashCs())) track(hashCs());
   else {
     setPhase("STANDBY", C.dim, false); status(`Enter a flight number, like UA 782 or DL 1234.${DECEMBER ? " It's December, so SANTA works too." : ""}`);
-    setTimeout(() => { if (!S.cs && !$("q").value) startExplore(); }, REDUCED ? 0 : 2500); // nothing asked for: start the tour
+    setTimeout(() => { if (!S.cs && !$("q").value && !$("board").classList.contains("finding")) startExplore(); }, REDUCED ? 0 : 2500); // nothing asked for: start the tour
   }
 }
 document.fonts?.ready.then(() => { if (HT) sizeCanvases(); three.dressed = null; }); // repaint the airline name in the real font

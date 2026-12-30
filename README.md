@@ -7,6 +7,8 @@ weather radar, the day/night line and the ISS.
 Don't know the flight number? The finder under the search box lists flights by where they're coming from, where they're
 going and about when they land. It covers flights in the air now; flights that haven't left are listed without a time.
 
+"Browse plane types" shows every plane of one model that's flying, on the map and in a list: pick a maker, then a model.
+
 It is one page (`index.html`) plus a small Python server (`server.py`). The server is needed because the live flight
 data sources don't allow browsers to call them directly; it also shares and caps requests so a public page stays inside
 their rate limits.
@@ -82,7 +84,7 @@ Then open http://localhost:8787. Needs Python 3.8+ and `curl`. Set `HOST=0.0.0.0
 
 ## Data sources
 
-- Positions: [adsb.fi](https://adsb.fi) open data (non-commercial use), falling back to [adsb.lol](https://adsb.lol)
+- Positions: [adsb.fi](https://adsb.fi) open data (non-commercial use), falling back to [adsb.lol](https://adsb.lol), which also answers searches by plane type
 - Routes and airports: adsb.lol route database (the flight finder downloads its full list once a day, about 6 MB) · Weather: aviationweather.gov · Radar: RainViewer · ISS: wheretheiss.at
 - Map: NASA Black Marble, Esri World Imagery, OpenFreeMap / OpenStreetMap, AWS terrain tiles
 

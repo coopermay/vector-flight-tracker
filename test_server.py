@@ -10,6 +10,8 @@ FILES = {
 }
 def fake_fetch(url, secs=15):
     calls.append(url); time.sleep(.3)
+    if "/v2/type/" in url:
+        return json.dumps({"ac": [{"flight": "UAE1", "t": "A388", "lat": 1, "lon": 2, "alt_baro": 38000, "mlat": []}, {"flight": "UAE2", "lat": 1, "lon": 2, "alt_baro": "ground"}, {"flight": "UAE3"}]}).encode(), 200
     for name, text in FILES.items():
         if name in url: return gzip.compress(text.encode()), 200
     return b'{"ac":[]}', 200
@@ -49,4 +51,8 @@ assert code == 200 and json.loads(body) == {"routes": {"DAL1336": "KATL-KORF-KAT
 assert len(calls) == 1 and calls[0].endswith("/callsign/DAL1336,FFT3071"), calls  # one request for all; the route list isn't downloaded again
 assert json.loads(get("/airports")[1]) == [["KORF", "ORF", "Norfolk", "Norfolk International Airport", "US", 36.89, -76.2]]
 assert get("/find/-/-")[0] == 400 and get("/find/KORF/x;y")[0] == 400
+
+# planes of one type: only those in the air with a position, and only the fields the page uses
+assert json.loads(get("/type/A388,B748")[1]) == {"ac": [{"flight": "UAE1", "t": "A388", "lat": 1, "lon": 2, "alt_baro": 38000}]} and calls[-1].endswith("/v2/type/A388,B748")
+assert get("/type/")[0] == 400 and get("/type/A388;x")[0] == 400
 print("ok")

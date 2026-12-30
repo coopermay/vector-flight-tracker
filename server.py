@@ -9,6 +9,7 @@ CALLSIGN_SOURCES = ["https://opendata.adsb.fi/api/v2/callsign/", "https://api.ad
 POINT = re.compile(r"^/api/v2/point/(-?[\d.]+)/(-?[\d.]+)/(\d{1,3})$")
 WX = re.compile(r"^/wx/([A-Z0-9]{3,4})$")  # airport weather (METAR) from aviationweather.gov
 FIND = re.compile(r"^/find/(-|[A-Z0-9]{4}(?:,[A-Z0-9]{4}){0,11})/(-|[A-Z0-9]{4}(?:,[A-Z0-9]{4}){0,11})$")  # from / to, "-" = anywhere
+TYPE = re.compile(r"^/type/([A-Z0-9]{2,4}(?:,[A-Z0-9]{2,4}){0,11})$")  # every aircraft of these types that is flying
 PAGES = {"/", "/index.html"}  # the only file served: nothing else in this folder (e.g. a .env with secrets) is reachable
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")
 
@@ -21,8 +22,11 @@ def sources(path):
         return 20, [f"https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{r}", f"https://api.adsb.lol/v2/point/{lat}/{lon}/{r}"]
     if m := WX.match(path):
         return 300, [f"https://aviationweather.gov/api/data/metar?ids={m[1]}&format=json"]
-    if path == "/airports" or (FIND.match(path) and path != "/find/-/-"):
-        return 20 if path != "/airports" else 600, []  # built here by answer(), not passed through from one URL
+    # built here by answer(), not passed through from one URL
+    if path == "/airports":
+        return 600, []
+    if TYPE.match(path) or (FIND.match(path) and path != "/find/-/-"):
+        return 20, []
     return None
 
 def fetch(url, secs=15):
@@ -86,15 +90,28 @@ def routes_between(orig, dest):
                 found[f[0]] = f[-1]
     return found
 
+def wait_turn():
+    """wait for an upstream slot instead of failing: a search runs once, not every few seconds"""
+    while True:
+        with lock:
+            if take_upstream_slot(time.monotonic()):
+                return
+        time.sleep(.2)
+
+def flying(types):
+    """aircraft of these types in the air, with only the fields the page shows (the full answer can pass 500 KB)"""
+    wait_turn()
+    body, code = fetch(f"https://api.adsb.lol/v2/type/{types}")  # adsb.fi has no search by type
+    if code != 200:
+        return None, code
+    keep = "hex", "flight", "r", "t", "lat", "lon", "alt_baro", "gs", "track"
+    return json.dumps({"ac": [{k: a[k] for k in keep if k in a} for a in json.loads(body).get("ac") or [] if "lat" in a and a.get("alt_baro") != "ground"]}).encode(), 200
+
 def find(orig, dest):
     routes, ac = routes_between(orig, dest), []
     names = list(routes)
     for n in range(0, len(names), 1000):  # a busy airport has about 2,500 flight numbers; 1,000 fit in one request
-        while True:  # wait for a turn instead of failing: a search runs once, not every few seconds
-            with lock:
-                if take_upstream_slot(time.monotonic()):
-                    break
-            time.sleep(.2)
+        wait_turn()
         body, code = first_ok([u + ",".join(names[n:n + 1000]) for u in CALLSIGN_SOURCES])
         if code != 200:
             return None, code
@@ -113,6 +130,8 @@ def answer(path, urls):
     try:
         if path == "/airports":
             return airports(), 200
+        if m := TYPE.match(path):
+            return flying(m[1])
         if m := FIND.match(path):
             return find(*({*g.split(",")} - {"-"} for g in m.groups()))
     except (OSError, ValueError, KeyError) as e:  # a list couldn't be downloaded, or isn't in the format expected
@@ -140,7 +159,7 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.reply(page_gz(), "text/html; charset=utf-8", "no-cache")  # no-cache: browsers re-check, so updates show up
         src = sources(self.path)
         if src is None:
-            return self.send_error(400 if self.path.startswith(("/api/", "/wx/", "/find/")) else 404)
+            return self.send_error(400 if self.path.startswith(("/api/", "/wx/", "/find/", "/type/")) else 404)
         ttl, urls = src
         now = time.monotonic()
         with lock:
@@ -149,7 +168,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 return self.reply(hit[1])
             wait = inflight.get(self.path)
             if not wait:
-                # the cap protects the flight-data sources; find() waits for its own turns, and the rest comes from other services
+                # the cap protects the flight-data sources; searches wait for their own turns, and the rest comes from other services
                 if self.path.startswith("/api/") and not take_upstream_slot(now):
                     return self.send_error(429, "busy: too many requests this second")  # the page backs off and retries
                 done = inflight[self.path] = threading.Event()
