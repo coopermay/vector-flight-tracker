@@ -1,9 +1,17 @@
 # python3 test_server.py — checks the proxy without touching the real data sources
-import threading, time, gzip, urllib.request, urllib.error, http.server, server
+import threading, time, gzip, json, urllib.request, urllib.error, http.server, server
 
 calls = []
-def fake_fetch(url):
+FILES = {
+    "routes.csv": "\ufeffCallsign,Code,Number,AirlineCode,AirportCodes\r\nDAL1336,DAL,1336,DAL,KATL-KORF-KATL\r\nFFT3071,FFT,3071,FFT,KORF-KATL\r\n"
+                  "DAL2338,DAL,2338,DAL,KATL-KORF\r\nFFT1306,FFT,1306,FFT,KMCO-KATL-KBDL",
+    "airports.csv": "\ufeffCode,Name,ICAO,IATA,Location,CountryISO2,Latitude,Longitude,AltitudeFeet\r\nORF,Norfolk International Airport,KORF,ORF,Norfolk,US,36.89,-76.2,26\r\n"
+                    "4NA0,Lindvig Airstrip,4NA0,,Williston,US,48,-103,2180\r\n",
+}
+def fake_fetch(url, secs=15):
     calls.append(url); time.sleep(.3)
+    for name, text in FILES.items():
+        if name in url: return gzip.compress(text.encode()), 200
     return b'{"ac":[]}', 200
 server.fetch = fake_fetch
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.H)
@@ -29,4 +37,16 @@ code, body, h = get("/", gz=True)
 assert code == 200 and h["Content-Encoding"] == "gzip" and b"<!doctype html>" in gzip.decompress(body) and h["Cache-Control"] == "no-cache"
 assert get("/")[1].startswith(b"<!doctype html>")          # and uncompressed for clients that don't ask for gzip
 assert get("/server.py")[0] == 404 and get("/.env")[0] == 404 and get("/api/v2/callsign/a;b")[0] == 400
+
+# flight finder: which flight numbers fly between two places, and where those aircraft are now
+between = lambda a, b: set(server.routes_between(set(a.split()), set(b.split())))
+assert between("KORF", "KATL") == {"DAL1336", "FFT3071"}                   # the round trip counts, Atlanta to Norfolk only doesn't
+assert between("KMCO KSFB", "KATL") == between("KMCO", "KBDL") == {"FFT1306"}  # any of several airports; across a stop
+assert between("", "KORF") == {"DAL1336", "DAL2338"} and between("KORF", "") == {"DAL1336", "FFT3071"}
+time.sleep(1); calls.clear()                                               # clear of the requests-per-second cap
+code, body, _ = get("/find/KORF/KATL")
+assert code == 200 and json.loads(body) == {"routes": {"DAL1336": "KATL-KORF-KATL", "FFT3071": "KORF-KATL"}, "ac": []}, (code, body)
+assert len(calls) == 1 and calls[0].endswith("/callsign/DAL1336,FFT3071"), calls  # one request for all; the route list isn't downloaded again
+assert json.loads(get("/airports")[1]) == [["KORF", "ORF", "Norfolk", "Norfolk International Airport", "US", 36.89, -76.2]]
+assert get("/find/-/-")[0] == 400 and get("/find/KORF/x;y")[0] == 400
 print("ok")

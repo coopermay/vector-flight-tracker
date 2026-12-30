@@ -110,7 +110,26 @@ button, input { font: inherit; color: inherit }
 .btn { background: transparent; border: 1px solid var(--cyan); color: var(--cyan); padding: 7px 11px; font: 700 11px var(--f-num); letter-spacing: .12em; cursor: pointer; text-transform: uppercase }
 .btn:hover { background: rgba(60,220,255,.1) }
 .btn.on { background: var(--cyan); color: var(--ink) }
-#status { color: var(--dim); font-size: 12px; min-height: 1.35em }
+#status, #ffMsg { color: var(--dim); font-size: 12px; min-height: 1.35em }
+/* flight finder: opens under the search box, in the space the flight details use otherwise */
+#ffOpen { justify-self: start; background: none; border: 0; padding: 0; color: var(--cyan); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer }
+#board.finding .more { display: none }
+#board.finding #find { display: flex; flex-direction: column; min-height: 0 }
+#board.finding #find > :not(#ffList) { flex: none } /* only the results give way and scroll */
+#board.finding #ffOpen { align-self: start }
+#find #ff { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: end }
+#ff label { display: grid; gap: 3px }
+#ff input { width: 100%; min-width: 0; height: 36px; background: #070c16; border: 1px solid var(--rule); padding: 0 10px; font-size: 14px }
+#ff .btn { height: 36px }
+#ffList { overflow-y: auto; min-height: 0; display: grid; gap: 4px; align-content: start }
+#ffList button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; text-align: left; background: rgba(60,220,255,.04); border: 1px solid var(--rule); padding: 7px 10px; cursor: pointer }
+#ffList button:hover { border-color: var(--cyan) }
+#ffList b { font: 700 14px var(--f-num); letter-spacing: .04em }
+#ffList b + b { color: var(--green); text-align: right }
+#ffList span { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#ffList p { margin: 6px 0 2px; color: var(--dim); font-size: 12px }
+#ffList .idle { display: flex; flex-wrap: wrap; gap: 4px }
+#ffList .idle button { display: block; padding: 4px 7px; font: 12px var(--f-num) }
 
 #radar { display: grid; grid-template-columns: 120px auto; gap: 2px 12px; align-content: center; align-items: center; padding: 10px 14px 10px 10px;
   background: var(--glass); border: 1px solid var(--rule); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px) }
@@ -209,8 +228,9 @@ body.live-cam #exFull, body.live-cam #exStart { backdrop-filter: none; -webkit-b
   #ctrl::-webkit-scrollbar { display: none }
   .seg { flex: none }
   .seg .lbl { display: none }
-  .btn, .seg .btn { min-height: 40px; padding: 0 13px }
-  #q { font-size: 16px } /* under 16px, iPhones zoom the whole page in when the box is tapped */
+  .btn, .seg .btn, #ff input, #ffList .idle button { min-height: 40px; padding: 0 13px }
+  #ffOpen { min-height: 32px }
+  #q, #ff input { font-size: 16px } /* under 16px, iPhones zoom the whole page in when the box is tapped */
   #explore { top: calc(104px + env(safe-area-inset-top, 0px)); bottom: auto; left: 8px; right: 8px; transform: none; width: auto; justify-items: end }
   #exFull { padding: 10px 12px }
   #exText { font-size: 14px }
@@ -288,6 +308,16 @@ body.live-cam #exFull, body.live-cam #exStart { backdrop-filter: none; -webkit-b
   <div class="sec" id="find">
     <form id="f"><input id="q" placeholder="UA 782" aria-label="Flight number" autocomplete="off" spellcheck="false"><button class="btn">Track</button></form>
     <div id="status" role="status"></div>
+    <button id="ffOpen" type="button" aria-expanded="false" aria-controls="ff">Don't know the number?</button>
+    <form id="ff" hidden>
+      <label><span class="lbl">From</span><input id="ffFrom" list="apts" placeholder="City or code" autocomplete="off" spellcheck="false"></label>
+      <label><span class="lbl">To</span><input id="ffTo" list="apts" placeholder="City or code" autocomplete="off" spellcheck="false"></label>
+      <label><span class="lbl">Lands (your time)</span><input id="ffTime" type="time"></label>
+      <button class="btn">Find</button>
+    </form>
+    <datalist id="apts"></datalist>
+    <div id="ffMsg" role="status" hidden></div>
+    <div id="ffList" hidden></div>
   </div>
 
   <div class="sec flaps more">
@@ -494,6 +524,13 @@ function nightGeo(date) {
              { type: "Feature", geometry: { type: "LineString", coordinates: line } }]);
 }
 const offRoute = (p, r) => Math.min(...Array.from({ length: 65 }, (_, i) => dist(p, gcPoint(r.o, r.d, i / 64)))); // nm to the nearest point of the route
+// Some flight numbers cover several legs (Atlanta → Norfolk → Atlanta). The one being flown fits the position and heading best;
+// low and near an airport the heading swings around, so there climbing means leaving it and descending means arriving.
+const legsOf = stops => stops.slice(1).map((d, i) => ({ o: stops[i], d }));
+function pickLeg(f, legs) {
+  const score = l => offRoute(f, l) + (f.onGround ? 0 : Math.abs(angDiff(f.track, bearing(f, l.d)))) - (f.alt < 15000 && dist(f, f.onGround || f.vr > 0 ? l.o : l.d) < 60 ? 180 : 0);
+  return legs.reduce((a, b) => score(b) < score(a) ? b : a);
+}
 // planned vertical profile: climb ~120 nm, cruise FL350, descend on the pilots' 3:1 rule (3 nm per 1000 ft)
 const CRUISE = 35000;
 function planAlt(d, total) {
@@ -509,7 +546,10 @@ function planAlt(d, total) {
   console.assert(wrapLon(190) === -170 && nearLon(-170, 175) === 190 && Math.abs(move({ lat: 0, lon: 179.5 }, 90, 60).lon + 179.5) < .01, "longitudes across the 180° line");
   console.assert(unwrap([[170, 0], [-175, 1], [-160, 2]]).map(p => p[0]).join() === "170,185,200", "a line across the 180° line stays in one piece");
   const r = { o: ewr, d: msy };
-  console.assert(offRoute(gcPoint(ewr, msy, .3), r) < 10 && offRoute({ lat: 35.4, lon: -97.5 }, r) > 250, "offRoute: on the line vs Oklahoma City"); }
+  console.assert(offRoute(gcPoint(ewr, msy, .3), r) < 10 && offRoute({ lat: 35.4, lon: -97.5 }, r) > 250, "offRoute: on the line vs Oklahoma City");
+  const back = legsOf([ewr, msy, ewr]), mid = gcPoint(ewr, msy, .5), at = o => pickLeg({ ...mid, alt: 35000, vr: 0, ...o }, back);
+  console.assert(at({ track: bearing(mid, msy) }) === back[0] && at({ track: bearing(mid, ewr) }) === back[1], "pickLeg: out and back told apart by heading");
+  console.assert(at({ ...gcPoint(ewr, msy, .02), track: bearing(ewr, msy), alt: 4000, vr: -800 }) === back[1], "pickLeg: descending near Newark is arriving, whatever the heading"); }
 
 /* =========================================================== state */
 const S = {
@@ -1041,21 +1081,22 @@ function shadowTex() { const cv = canvas(128, 128), x = cv.getContext("2d"); x.f
 function paintPlane(cs) { $("csLbl").textContent = LIVERY[cs.slice(0, 3)]?.name || "Flight"; three.dressed = null; }
 
 /* =========================================================== data */
-const api = path => path === "callsign/SANTA" ? Promise.resolve({ ac: [santa()] }) : fetch("/api/v2/" + path).catch(() => { throw Error("server.py isn't running"); }).then(r => {
+const api = path => path === "callsign/SANTA" ? Promise.resolve({ ac: [santa()] }) : getJson("/api/v2/" + path);
+const getJson = url => fetch(url).catch(() => { throw Error("server.py isn't running"); }).then(r => {
   if (r.status === 429) throw Object.assign(Error("the flight data service is busy; slowing down"), { rateLimited: true });
   if (!r.ok) throw Error(`flight data server answered ${r.status}`);
   return r.json();
 });
 const routeCache = {};
-async function lookupRoute(cs) {
+async function lookupRoute(cs) { // the flight's legs, or null
   if (cs in routeCache) return routeCache[cs];
   try {
     // time limit: if the route host hangs, track without a route instead of never starting
     const j = await fetch(`https://vrs-standing-data.adsb.lol/routes/${cs.slice(0, 2)}/${cs}.json`, { signal: AbortSignal.timeout(6000) }).then(r => r.ok ? r.json() : null);
-    const ap = j?._airports, o = ap?.[0], d = ap?.at(-1);
+    const ap = j?._airports;
     // outside data ends up in HTML labels, so only accept plain 3-letter airport codes
-    const ok = ap?.length >= 2 && [o, d].every(a => /^[A-Z0-9]{3}$/.test(a.iata) && Number.isFinite(a.lat) && Number.isFinite(a.lon));
-    return routeCache[cs] = ok ? { o, d } : null;
+    const ok = ap?.length >= 2 && ap.every(a => /^[A-Z0-9]{3}$/.test(a.iata) && Number.isFinite(a.lat) && Number.isFinite(a.lon));
+    return routeCache[cs] = ok ? legsOf(ap) : null;
   } catch { return routeCache[cs] = null; }
 }
 function toCallsign(s) {
@@ -1120,9 +1161,9 @@ async function track(cs, exploring = false) {
   if (exploring) history.replaceState(null, "", location.pathname + location.search); else location.hash = cs;
   paintPlane(cs); $("cs").textContent = cs; $("actype").textContent = "—"; $("acreg").textContent = ""; $("scopeNote").textContent = `Tracking ${cs}`;
   setPhase("LOCATING", C.cyan, true); status("Looking up the route…"); $("etaSub").textContent = "Waiting for the first position.";
-  const r = await lookupRoute(cs);
+  const legs = await lookupRoute(cs);
   if (run !== trackRun) return; // another flight was picked while we waited
-  setRoute(r);
+  S.legs = legs; setRoute(legs?.[0] ?? null); // the first position tells which leg it's on
   if (cs === "SANTA") { flap($("fFrom"), "NPL NORTH POLE", 15); flap($("fTo"), "EVERY CHIMNEY", 15); }
   await poll();
   if (run !== trackRun) return;
@@ -1135,6 +1176,11 @@ async function nearbyTraffic() {
   try { const j = await api(`point/${S.fix.lat.toFixed(3)}/${S.fix.lon.toFixed(3)}/120`); setTraffic((j.ac || []).filter(a => a.lat != null)); $("tgtCount").textContent = S.traffic.length; } catch {}
 }
 
+function toFix(a) { // one aircraft from the live data, in the form the rest of the page uses
+  const age = a.seen_pos ?? a.seen ?? 0, onGround = a.alt_baro === "ground";
+  return { hex: a.hex, lat: a.lat, lon: a.lon, alt: onGround ? 0 : (a.alt_baro ?? a.alt_geom ?? 0), gs: a.gs ?? 0, track: a.track ?? a.true_heading ?? S.hdg,
+    vr: a.baro_rate ?? a.geom_rate ?? 0, roll: a.roll, t: performance.now() - age * 1000, onGround, age, raw: a };
+}
 async function poll() {
   const cs = S.cs;
   try {
@@ -1159,16 +1205,14 @@ async function poll() {
       status(`${cs} isn't transmitting a position yet. Checking ${every()}.`);
       return;
     }
-    const now = performance.now(), age = (a.seen_pos ?? a.seen ?? 0);
-    const onGround = a.alt_baro === "ground";
-    const fix = { hex: a.hex, lat: a.lat, lon: a.lon, alt: onGround ? 0 : (a.alt_baro ?? a.alt_geom ?? 0), gs: a.gs ?? 0, track: a.track ?? a.true_heading ?? S.hdg,
-      vr: a.baro_rate ?? a.geom_rate ?? 0, roll: a.roll, t: now - age * 1000, onGround, age, raw: a };
+    const fix = toFix(a), age = fix.age;
     if (S.fix) { const dt = (fix.t - S.fix.t) / 1000; if (dt > 1) S.turnRate = angDiff(S.fix.track, fix.track) / dt; }
     const first = !S.fix;
     S.fix = fix;
     if (first) {
       S.disp = { lat: fix.lat, lon: fix.lon, alt: fix.alt }; S.hdg = fix.track;
       if (S.trailHex && S.trailHex !== fix.hex) S.samples = []; // same flight number, different aircraft: a saved trail from another day
+      if (S.legs?.length > 1) { const leg = pickLeg(fix, S.legs); if (leg !== S.route) setRoute(leg); }
       // airlines reuse flight numbers, so the route database can return another leg: drop a route the aircraft is nowhere near
       if (S.route && offRoute(fix, S.route) > 250) setRoute(null);
       if (!S.route) three.rebuildPlan(); // no route: centre the 3D frame on the aircraft
@@ -1190,6 +1234,85 @@ async function poll() {
     status(`Flight data is unavailable right now (${e.message}). Retrying automatically ${every()}.`);
   }
 }
+
+/* =========================================================== flight finder: from / to / time → flight number */
+// Which flight numbers fly a route comes from the route list, where they are from the live data; the landing time is our own estimate.
+// shortcut: no timetable, so flights that haven't left show without a time; a schedule service (paid) would add them
+let airportsP = null, apts = [], aptBy = {}, ffRun = 0;
+const loadAirports = () => airportsP ??= getJson("/airports").then(list => {
+  apts = list.map(([icao, iata, location, name, country, lat, lon]) => ({ icao, iata, location, name, country, lat, lon }));
+  aptBy = Object.fromEntries(apts.map(a => [a.icao, a]));
+}).catch(e => { airportsP = null; throw e; });
+// what someone typed → airports: "ATL", "Orlando (MCO)", "Orlando" (every airport there), "Norfolk, VA" or part of a name ("Dulles")
+function places(text, list = apts) {
+  const code = text.match(/\((\w{3})\)\s*$/)?.[1], t = (code ?? text.split(",")[0]).trim().toLowerCase();
+  if (!t) return [];
+  const by = f => list.filter(f), city = code ? [] : by(a => a.location.toLowerCase() === t);
+  if (city.length) return city.slice(0, 12); // the server takes 12 airports a side
+  const exact = by(a => a.iata.toLowerCase() === t || a.icao.toLowerCase() === t);
+  return exact.length || t.length < 3 ? exact : by(a => `${a.location} ${a.name}`.toLowerCase().includes(t)).slice(0, 12);
+}
+{ const l = [["KMCO", "MCO", "Orlando", "Orlando International"], ["KSFB", "SFB", "Orlando", "Orlando Sanford"], ["KIAD", "IAD", "Washington", "Washington Dulles"]].map(([icao, iata, location, name]) => ({ icao, iata, location, name }));
+  const got = t => places(t, l).map(a => a.iata).join();
+  console.assert(got("orlando, FL") === "MCO,SFB" && got("Orlando (SFB)") === "SFB" && got("mco") === "MCO" && got("dulles") === "IAD" && got(" ") === "" && got("zz") === "", "places: city, code or part of a name"); }
+function nearestTime(hhmm, now = Date.now()) { // "00:30" → that time today, yesterday or tomorrow, whichever is closest to now
+  const [h, m] = hhmm.split(":"), d = new Date(now); d.setHours(h, m, 0, 0);
+  const off = d - now; if (Math.abs(off) > 432e5) d.setDate(d.getDate() - Math.sign(off));
+  return +d;
+}
+console.assert(nearestTime("00:30", +new Date(2026, 11, 28, 23, 44)) === +new Date(2026, 11, 29, 0, 30) && nearestTime("23:30", +new Date(2026, 11, 29, 0, 10)) === +new Date(2026, 11, 28, 23, 30), "nearestTime crosses midnight");
+
+function matchFlights({ routes, ac }, from, to, time) { // the found aircraft that are on the leg asked for, best match first
+  const has = (set, a) => !set.length || set.includes(a);
+  return ac.filter(a => a.lat != null).flatMap(a => {
+    const cs = (a.flight || "").trim(), stops = (routes[cs] || "").split("-").map(c => aptBy[c]);
+    if (stops.length < 2 || !stops.every(Boolean)) return [];
+    const f = toFix(a), legs = legsOf(stops), leg = pickLeg(f, legs), left = dist(f, leg.d);
+    const fits = has(to, leg.d) && (!from.length || stops.slice(0, legs.indexOf(leg) + 1).some(s => from.includes(s)));
+    if (!fits || offRoute(f, leg) > 250) return []; // on its other leg, or the number is flying a different route today
+    const eta = f.onGround || f.gs < 60 ? null : Date.now() + hoursLeft(f, left) * 3600e3;
+    return [{ cs, leg, eta, where: eta ? "" : left < 15 ? "Landed" : dist(f, leg.o) < 15 ? "Not left yet" : "On ground" }];
+  }).sort((a, b) => !a.eta - !b.eta || (time ? Math.abs(a.eta - time) - Math.abs(b.eta - time) : a.eta - b.eta));
+}
+async function findFlights() {
+  const run = ++ffRun, say = t => { if (run === ffRun) $("ffMsg").textContent = t; }, el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+  $("ffList").replaceChildren(); say("Searching…");
+  try {
+    await loadAirports();
+    const sides = ["ffFrom", "ffTo"].map(id => ({ text: $(id).value.trim(), found: places($(id).value) })), bad = sides.find(s => s.text && !s.found.length);
+    if (bad) return say(`No airport found for “${bad.text}”. Try the city, or its 3-letter code.`);
+    const [from, to] = sides.map(s => s.found);
+    if (!from.length && !to.length) return say("Fill in From, To or both.");
+    const time = $("ffTime").value && nearestTime($("ffTime").value), codes = l => l.map(a => a.icao).join() || "-";
+    const j = await getJson(`/find/${codes(from)}/${codes(to)}`);
+    if (run !== ffRun) return; // a newer search is running
+    const rows = matchFlights(j, from, to, time), shown = rows.slice(0, 40), flying = rows.filter(r => r.eta).length;
+    const pick = (b, cs) => { b.type = "button"; b.onclick = () => { showFinder(false); go(cs); }; return b; };
+    $("ffList").append(...shown.map(({ cs, leg, eta, where }) => {
+      const b = pick(document.createElement("button"), cs), mins = Math.round((eta - Date.now()) / 60e3);
+      b.append(el("b", cs), el("b", eta ? `~${fmtTime(new Date(eta))}` : where),
+        el("span", `${leg.o.iata} → ${leg.d.iata}${LIVERY[cs.slice(0, 3)] ? ` · ${LIVERY[cs.slice(0, 3)].name}` : ""}`), el("span", eta ? `lands in ${mins >= 60 ? `${Math.floor(mins / 60)}h ` : ""}${mins % 60}m` : ""));
+      return b;
+    }));
+    // with both ends known the list is short enough to be useful: the other flight numbers on this route
+    const seen = new Set(rows.map(r => r.cs)), idle = from.length && to.length ? Object.keys(j.routes).filter(c => !seen.has(c)).slice(0, 60) : [];
+    if (idle.length) {
+      const box = el("div", ""); box.className = "idle"; box.append(...idle.map(c => pick(el("button", c), c)));
+      $("ffList").append(el("p", "Also fly this route, but not seen on it right now. Departure times aren't available; pick one to wait for it."), box);
+    }
+    say(`${flying || "None"} in the air now${rows.length > shown.length ? `, showing the ${shown.length} ${time ? "closest to your time" : "landing soonest"}` : flying > 1 ? time ? ", closest to your time first" : ", landing soonest first" : ""}.`);
+  } catch (e) { say(`The search didn't work (${e.message}). Try again in a moment.`); }
+}
+function showFinder(open) {
+  $("board").classList.toggle("finding", open); $("ffOpen").setAttribute("aria-expanded", open);
+  $("ffOpen").textContent = open ? "Close flight finder" : "Don't know the number?";
+  for (const id of ["ff", "ffMsg", "ffList"]) $(id).hidden = !open;
+  if (open) { loadAirports().catch(() => {}); $("ffFrom").focus(); } // if this fails, Find tries again and says why
+}
+for (const id of ["ffFrom", "ffTo"]) $(id).oninput = e => // only the matches: the browser freezes for 20 s on a list of all 3,700
+  $("apts").replaceChildren(...places(e.target.value).map(a => new Option(`${a.name}, ${a.country}`, `${a.location} (${a.iata})`)));
+$("ffOpen").onclick = () => showFinder($("ff").hidden);
+$("ff").onsubmit = e => { e.preventDefault(); findFlights(); };
 
 /* =========================================================== explore: with nothing tracked, tour interesting live flights */
 // Busy skies with good receiver coverage. Gander and Shannon catch North Atlantic traffic before it leaves radio range.
