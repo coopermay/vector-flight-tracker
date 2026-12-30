@@ -1653,9 +1653,12 @@ function flapTick() {
 }
 
 /* weather at destination: live METAR via the local proxy */
+let wxIcao = null; // the airport on show: a slow answer for the previous flight's must not replace it
 async function loadWx(icao) {
+  if (icao !== wxIcao) { wxIcao = icao; $("wxTemp").textContent = "—"; $("wxLine").textContent = "Loading the latest airport weather report…"; $("wxRaw").textContent = $("wxRaw").title = $("wxCat").textContent = ""; }
   try {
     const [m] = await fetch(`/wx/${icao}`).then(r => r.ok ? r.json() : []);
+    if (icao !== wxIcao) return;
     if (!m) throw Error("no report");
     const f = Math.round(m.temp * 9 / 5 + 32), cover = { FEW: "few clouds", SCT: "scattered clouds", BKN: "broken clouds", OVC: "overcast", CLR: "clear skies", SKC: "clear skies", CAVOK: "clear skies" };
     const cl = (m.clouds || []).find(c => ["BKN", "OVC"].includes(c.cover)) || (m.clouds || [])[0];
@@ -1667,7 +1670,7 @@ async function loadWx(icao) {
     $("wxRaw").textContent = $("wxRaw").title = m.rawOb; // clamped to 2 lines; full report on hover
     const cat = m.fltCat || "";
     $("wxCat").textContent = cat; $("wxCat").style.color = { VFR: C.green, MVFR: C.cyan, IFR: C.amber, LIFR: C.magenta }[cat] || C.dim;
-  } catch { $("wxLine").textContent = "Airport weather report unavailable right now."; $("wxTemp").textContent = "—"; $("wxRaw").textContent = ""; }
+  } catch { if (icao !== wxIcao) return; $("wxLine").textContent = "Airport weather report unavailable right now."; $("wxTemp").textContent = "—"; $("wxRaw").textContent = ""; }
 }
 const compass = d => ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"][Math.round(d / 45) % 8];
 
