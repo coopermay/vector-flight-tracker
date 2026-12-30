@@ -678,7 +678,7 @@ const threeLayer = {
     three.scene = new THREE.Scene(); three.cam = new THREE.Camera();
     three.sky = new THREE.HemisphereLight(0xcfe3ff, 0x0b1222, 1.6); three.sun = new THREE.DirectionalLight(0xffffff, 1.6);
     three.sun.position.set(-.4, .6, 1); three.scene.add(three.sky, three.sun);
-    three.plane = new THREE.Group(); three.plane.rotation.order = "ZXY"; three.models = {}; three.scene.add(three.plane);
+    three.plane = new THREE.Group(); three.plane.rotation.order = "ZXY"; three.scene.add(three.plane);
     three.shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: shadowTex(), color: 0, transparent: true, depthWrite: false }));
     three.shadow.visible = false; three.scene.add(three.shadow);
     three.drop = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
@@ -785,8 +785,7 @@ three.rebuildContrail = (mpp, now) => {
 };
 
 /* =========================================================== aircraft models */
-// One model per family, built once in metres (nose +Y, right wing +X, up +Z) with the real aircraft's proportions, then scaled
-// to each type's length. Lights follow real convention: red left, green right, white tail; red beacons and white strobes flash.
+// Built in metres (nose +Y, right wing +X, up +Z). FAMILY holds the basic shapes; MODELS below turns them into each aircraft type. Lights follow real convention: red left, green right, white tail; red beacons and white strobes flash.
 const FAMILY = (() => {
   const narrow = { len: 38, R: 1.98, nose: 1.85, cone: .23, up: .9, win: [.34, .24, .53], tips: 1, fairing: 1,
     wing: { span: 34.1, root: 4.6, tip: 1.5, sweep: 27, dih: 5, y: 2.6, z: -1.2, th: .13, k: .36 },
@@ -800,7 +799,12 @@ const FAMILY = (() => {
     eng: { mount: "wing", at: [.32], r: 1.75, l: 7 }, gear: 2.7 };
   const quad = { ...wide, len: 68, R: 3.15, wing: { ...wide.wing, span: 63, y: 7 }, stab: { ...wide.stab, y: -23 }, fin: { ...wide.fin, h: 9.8, y: -21.5 },
     eng: { mount: "wing", at: [.37, .66], r: 1.4, l: 5.8 } };
-  return { narrow, wide, quad, jumbo: { ...quad, len: 70.6, hump: 1, wing: { ...quad.wing, sweep: 37.5 } },
+  const light = { len: 8.3, R: .62, nose: .9, cone: .5, up: .55, ga: 1, wingBody: 1, struts: .5, fixedGear: 1, gx: 1.15,
+    wing: { span: 11, root: 1.6, tip: 1.3, sweep: 0, dih: 1.7, y: 1.1, z: .62, th: .15 },
+    stab: { span: 3.4, root: .9, tip: .65, sweep: 4, y: -3.2, z: .05, th: .1 },
+    fin: { h: 1.45, root: 1.5, tip: .75, sweep: 38, y: -2.75, z: .25 },
+    eng: { mount: "nose", p: .95, blades: 2 }, gear: .75 };
+  return { narrow, wide, quad, light, low: { ...light, struts: 0, gx: 1.5, wingGear: 1, wing: { ...light.wing, y: .9, z: -.4, dih: 5.5 } }, jumbo: { ...quad, len: 70.6, hump: 1, wing: { ...quad.wing, sweep: 37.5 } },
     rear: { len: 32, R: 1.35, nose: 2.1, cone: .25, up: .75, win: [.3, .22, .5], tips: 1, fairing: 1, tTail: 1,
       wing: { span: 23, root: 3.4, tip: 1.2, sweep: 26, dih: 3, y: 1, z: -.8, th: .13, k: .3 },
       stab: { span: 8.5, root: 2.3, tip: 1.1, sweep: 30, dih: -2, th: .1 },
@@ -811,11 +815,6 @@ const FAMILY = (() => {
       stab: { span: 7.3, root: 1.9, tip: 1.1, sweep: 10, th: .11 },
       fin: { h: 4.3, root: 4.2, tip: 2.1, sweep: 36, y: -7.6, z: .8 },
       eng: { mount: "prop", at: [.3], r: .55, l: 4.2, p: 1.95, blades: 6 }, gear: 1.35 },
-    light: { len: 8.3, R: .62, nose: .9, cone: .5, up: .55, ga: 1, wingBody: 1, struts: .5, fixedGear: 1, gx: 1.15,
-      wing: { span: 11, root: 1.6, tip: 1.3, sweep: 0, dih: 1.7, y: 1.1, z: .62, th: .15 },
-      stab: { span: 3.4, root: .9, tip: .65, sweep: 4, y: -3.2, z: .05, th: .1 },
-      fin: { h: 1.45, root: 1.5, tip: .75, sweep: 38, y: -2.75, z: .25 },
-      eng: { mount: "nose", p: .95, blades: 2 }, gear: .75 },
     heli: { len: 11, span: 10.8, fixedGear: 1 }, sleigh: { len: 16, span: 3, fixedGear: 1 } };
 })();
 // ADS-B type designator (B738, A21N…) → model family and real length (m); unknown types fall back on the emitter category
@@ -829,14 +828,103 @@ const TYPES = [
   [/^(C1\d\d|C2[01]\d|C208|P28|PA\d|SR2|DA[24]|BE3|BE[35]\d|M20|PC12|TBM|PC6|AA5|C82)/, "light", 9],
   [/^(R22|R44|R66|EC\d|AS[35]|B06|B4[0-2]\d|S76|S92|A1[0-6]9|AW1|H1[2-6]|H60|UH|MD[56]|EN48)/, "heli", 12],
 ];
+// The real aircraft: type designator, length and wingspan (rotor diameter for helicopters) in metres, grouped by what they share.
+// R: fuselage radius, r: engine radius, tips: wingtip style, tTail: how far up the fin the tailplane sits (1 = on top), center: an engine in the tail
+const MODELS = {};
+const model = (fam, o, list) => list.split(", ").forEach(s => { const [t, len, span] = s.split(" "); MODELS[t] = { fam, len: +len, o: { ...o, len: +len, span: +span } }; });
+{
+  const B737 = { R: 1.88, fin: { dorsal: 2.6 } }, GE = { R: 3.1, r: 1.95 }, DREAM = { R: 2.88, tips: "rake", r: 1.8, wing: { dih: 8 } }, A330 = { R: 2.82, r: 1.55 };
+  model("narrow", { ...B737, r: .95, tips: 0 }, "B732 30.5 28.4, B733 33.4 28.9, B734 36.4 28.9, B735 31 28.9");
+  model("narrow", { ...B737, r: .98 }, "B736 31.2 34.3, B737 33.6 35.8, B738 39.5 35.8, B739 42.1 35.8, P8 39.5 37.6");
+  model("narrow", { ...B737, r: 1.14, tips: "split" }, "B37M 35.6 35.9, B38M 39.5 35.9, B39M 42.2 35.9, B3XM 43.8 35.9");
+  model("narrow", { tips: "fence" }, "A318 31.4 34.1, A319 33.8 34.1, A320 37.6 34.1, A321 44.5 34.1");
+  model("narrow", { r: 1.24 }, "A19N 33.8 35.8, A20N 37.6 35.8, A21N 44.5 35.8, BCS1 35 35.1, BCS3 38.7 35.1, C919 38.9 35.8");
+  for (const t of ["BCS1", "BCS3"]) Object.assign(MODELS[t].o, { R: 1.75, r: 1.1, mask: 1 });
+  model("narrow", { R: 1.88, r: 1.35, gear: 2.7 }, "B752 47.3 38, B753 54.4 38");
+  model("narrow", { R: 1.5, r: .84 }, "E170 29.9 26, E75S 31.7 26, E75L 31.7 28.7, E190 36.2 28.7, E195 38.7 28.7, SU95 29.9 27.8");
+  model("narrow", { R: 1.5, r: 1.08, tips: "rake" }, "E290 36.2 33.7, E295 41.5 35.1");
+  model("wide", { R: 2.51, r: 1.5, tips: 0 }, "B762 48.5 47.6, B763 54.9 47.6"); model("wide", { R: 2.51, r: 1.5, tips: "rake" }, "B764 61.4 51.9");
+  model("wide", { ...GE, tips: 0 }, "B772 63.7 60.9, B773 73.9 60.9"); model("wide", { ...GE, tips: "rake" }, "B77L 63.7 64.8, B77W 73.9 64.8, B778 70.9 71.8, B779 76.7 71.8");
+  model("wide", DREAM, "B788 56.7 60.1, B789 62.8 60.1, B78X 68.3 60.1");
+  model("wide", A330, "A332 58.8 60.3, A333 63.7 60.3"); model("wide", { ...A330, r: 1.8, mask: 1 }, "A338 58.8 64, A339 63.7 64");
+  model("wide", { R: 2.98, r: 1.88, tips: .075, mask: 1 }, "A359 66.8 64.8, A35K 73.8 64.8");
+  model("wide", { R: 2.82, r: 1.5, tips: "fence" }, "A306 54.1 44.8, A310 46.7 43.9");
+  model("wide", { R: 3, r: 1.5, center: 1 }, "MD11 61.2 51.7, DC10 55.5 50.4, L101 54.2 47.3");
+  model("quad", { R: 2.82, r: 1.15 }, "A342 59.4 60.3, A343 63.7 60.3"); model("quad", { R: 2.82, r: 1.4 }, "A345 67.9 63.5, A346 75.4 63.5");
+  model("quad", { R: 3.75, r: 1.8, tips: "fence", decks: 1, tail: 1.45, wing: { root: 13 } }, "A388 72.7 79.8");
+  model("jumbo", { tips: 0, r: 1.35 }, "B741 70.6 59.6, B742 70.6 59.6, B743 70.6 59.6, B74S 56.3 59.6"); model("jumbo", {}, "B744 70.7 64.4, BLCF 71.7 64.4"); model("jumbo", { tips: "rake", r: 1.65 }, "B748 76.3 68.4");
+  model("quad", { R: 1.88, r: .95, tips: 0, tail: .62 }, "K35R 41.5 39.9, R135 41.5 39.9, B703 46.6 44.4, E6 46.6 45.2"); model("quad", { R: 1.88, r: .95, tips: 0, tail: .62, dome: 1 }, "E3TF 46.6 44.4, E3CF 46.6 44.4");
+  // military and cargo haulers: the wing is on top
+  const HAUL = { fairing: 0, wing: { z: 2.6, dih: -3, sweep: 26 } };
+  model("quad", { ...HAUL, R: 3.4, r: 1.3, tTail: 1 }, "C17 53 51.8, IL76 46.6 50.5"); model("quad", { ...HAUL, R: 3.9, r: 1.6, tips: 0, tTail: 1 }, "C5M 75.3 67.9"); model("quad", { ...HAUL, R: 3.9, r: 1.5, tips: 0 }, "A124 69 73.3");
+  model("quad", { R: 1.5, r: .8, tips: 0, tail: .7, at: [.36, .6], wing: { z: 1.2, dih: -2, sweep: 36, root: 9 } }, "B52 48.5 56.4");
+  model("quad", { fairing: 0, R: 1.78, r: .75, tips: 0, tTail: 1, tail: .5, wing: { z: 1.5, dih: -3, sweep: 15 } }, "B461 26.2 26.3, B462 28.6 26.3, B463 31 26.3, RJ85 28.6 26.3, RJ1H 31 26.3");
+  const HERC = { R: 2.15, p: 2.05, tTail: 0, at: [.24, .5], wing: { z: 1.9 } };
+  model("prop", { ...HERC, blades: 4 }, "C130 29.8 40.4"); model("prop", HERC, "C30J 29.8 40.4"); model("prop", { R: 2.6, p: 2.65, blades: 8, r: .75, at: [.28, .56], wing: { z: 2.3, sweep: 15 } }, "A400 45.1 42.4");
+  model("prop", { tTail: 0, R: 1.45, blades: 4 }, "C295 24.5 25.8, CN35 21.4 25.8, C27J 22.7 28.7, C160 32.4 40");
+  // jets with the engines at the back
+  model("rear", {}, "CRJ1 26.8 21.2, CRJ2 26.8 21.2, CRJ7 32.3 23.2, CRJ9 36.2 24.9, CRJX 39.1 26.2");
+  model("rear", { R: 1.14, tips: 0 }, "E135 26.3 20, E140 28.5 20, E145 29.9 20"); model("rear", { R: 1.14 }, "E45X 29.9 21, E35L 26.3 21.2");
+  model("rear", { R: 1.67, r: .85, tips: 0, tail: 1.2 }, "MD81 45.1 32.9, MD82 45.1 32.9, MD83 45.1 32.9, MD88 45.1 32.9, MD87 39.8 32.9, MD90 46.5 32.9, DC93 36.4 28.5, DC95 40.7 28.5, B712 37.8 28.5, F100 35.5 28.1, F70 30.9 28.1");
+  model("rear", { R: 1.88, r: .75, tips: 0, tail: 1.35, center: 1 }, "B721 40.6 32.9, B722 46.7 32.9");
+  // business jets: fewer, bigger windows; the smaller Citations have nearly straight wings
+  const BIZ = { win: [.42, .52, 1.15], fairing: 1 }, G = { ...BIZ, R: 1.2, r: .85, win: [.5, .68, 1.3] }, CJ = { ...BIZ, R: .8, tips: 0, r: .42, wing: { sweep: 4, dih: 4 } }, SWEPT = { ...BIZ, R: 1.05 }, FALCON = { ...BIZ, R: 1.15, tTail: .42, r: .55 };
+  model("rear", G, "GLF2 24.4 21, GLF3 25.3 23.7, GLF4 26.9 23.7, GLF5 29.4 28.5, GLF6 30.4 30.4, GA5C 27.7 26.3, GA6C 29.3 30.4, GA7C 33.5 31.4, GA8C 33.3 31.4, GLEX 30.3 28.7, GL5T 29.5 28.7, GL7T 33.8 31.7");
+  model("rear", SWEPT, "G280 20.4 19.2, G150 17.3 16.9, ASTR 16.9 16.6, GALX 19 17.7, CL30 20.9 19.5, CL35 20.9 21, CL60 20.9 19.6, E545 19.7 20.3, E550 20.7 21.5, C650 16.9 16.3, HA4T 21.1 18.8");
+  MODELS.CL60.o.R = 1.3;
+  model("rear", { ...SWEPT, tips: 0, r: .75, wing: { sweep: 35 } }, "C750 22 19.4"); model("rear", { ...SWEPT, wing: { sweep: 13 } }, "C68A 19 22, C700 22.3 21"); model("rear", { ...SWEPT, tTail: .3, tips: 0, wing: { sweep: 13 } }, "C680 19.4 19.2, C56X 16 17.2, H25B 15.6 15.7");
+  model("rear", CJ, "C525 13 14.3, C25M 13 14.4, C25A 14.5 15.2, C25B 15.6 16.3, C25C 16.3 15.5, C510 12.4 13.2, E50P 12.8 12.3, EA50 10.2 11.4, BE40 14.8 13.3, PRM1 14 13.6, PC24 16.8 17");
+  model("rear", { ...CJ, tTail: .22 }, "C500 13.3 14.4, C501 13.3 14.4, C550 14.4 15.9, C551 14.4 15.9, C55B 14.4 15.9, C560 14.9 15.9"); model("rear", { ...CJ, tips: .055, wing: { sweep: 18 } }, "E55P 15.6 16.2");
+  model("rear", { ...BIZ, R: .8, r: .45, tips: 0, wing: { sweep: 13 } }, "LJ31 14.8 13.4, LJ35 14.8 12, LJ55 16.8 13.4"); model("rear", { ...BIZ, R: .88, r: .48, wing: { sweep: 13 } }, "LJ40 16.9 14.6, LJ45 17.7 14.6, LJ60 17.9 13.4, LJ70 17.1 15.5, LJ75 17.7 15.5");
+  model("rear", FALCON, "F2TH 20.2 21.4, FA20 17.2 16.3, FA10 13.9 13.1"); model("rear", { ...FALCON, center: 1 }, "FA50 18.5 18.9, F900 20.2 21.4, FA7X 23.4 26.2, FA8X 24.5 26.3");
+  model("rear", { ...CJ, eng: { mount: "over", at: [.32] } }, "HDJT 13 12.1");
+  // propeller airliners, then low-wing turboprops
+  const LOW = { wingBody: 1, wing: { z: -.45, dih: 6, sweep: 4 }, wingGear: 1, fin: { dorsal: 1.2 } }, AIR = { ...LOW, R: .82, blades: 4, r: .42, p: 1.15, win: [.38, .4, .85], gx: 2.2, gear: 1.1 };
+  model("prop", { fin: { dorsal: 2 } }, "AT72 27.2 27.1, AT75 27.2 27.1, AT76 27.2 27.1, AT43 22.7 24.6, AT45 22.7 24.6, AT46 22.7 24.6"); model("prop", { wingGear: 1, gx: 4, r: .62, fin: { dorsal: 3 } }, "DH8D 32.8 28.4"); model("prop", { wingGear: 1, gx: 3.9, blades: 4, fin: { dorsal: 3 } }, "DH8A 22.3 25.9, DH8B 22.3 25.9, DH8C 25.7 27.4");
+  model("prop", { R: 1.05, blades: 6 }, "D328 21.1 21"); model("prop", { ...LOW, R: 1.15, tTail: 0, blades: 4, gx: 3.3, wing: { z: -.7, dih: 7 } }, "SF34 19.7 21.4, SB20 27.3 24.8, JS41 19.3 18.3, JS31 14.4 15.9, SW4 18.1 17.4"); model("prop", { ...LOW, R: 1.15, blades: 4, gx: 3.3, wing: { z: -.7, dih: 6 } }, "E120 20 19.8");
+  model("prop", AIR, "BE20 13.3 16.6, BE30 13.4 16.6, B350 14.2 17.6, B190 17.6 17.7, P180 14.4 14"); model("prop", { ...AIR, tTail: 0 }, "BE9L 10.8 15.3, BE10 12.2 14, BE99 13.6 14, C425 10.9 13.5, C441 11.9 15, F406 11.9 15.1, MU2 12 11.9, AC90 13.5 15.9");
+  model("prop", { R: .85, tTail: 0, blades: 3, r: .4, p: 1.25, struts: .45, fixedGear: 1, gx: 1.7, gear: 1, win: [.4, .42, .85], wing: { z: .85, tip: 1.7, root: 1.9 } }, "DHC6 15.8 19.8, C212 16.2 20.3, L410 14.4 19.5");
+  // small planes: high wing with struts, high without, low, low with a T-tail, V-tail, two engines, one turboprop
+  model("light", {}, "C140 6.6 10, C150 7.3 10.2, C152 7.3 10.2, C170 7.6 11, C172 8.3 11, C180 7.9 11, C182 8.8 11, C185 7.9 10.9, C206 8.6 11, T206 8.6 11, C82S 8.8 11, C82T 8.8 11, C162 6.9 9.1, PA12 6.9 10.8, PA18 6.9 10.7, PA22 6.3 8.9, J3 6.8 10.7, CC11 6.8 10.5, CC19 7.1 10.7, HUSK 6.9 10.8, M7 7.2 10.2, CH7A 6.7 10.2, CH7B 6.9 10.2, BL8 6.9 9.8");
+  model("light", { fixedGear: 0 }, "C72R 8.3 11, C82R 8.8 11"); model("light", { struts: 0, fixedGear: 0 }, "C210 8.6 11.2, T210 8.6 11.2, P210 8.6 11.8, C77R 8.4 10.8"); model("light", { struts: 0 }, "C177 8.4 10.8");
+  const FAST = { fixedGear: 0 }, PT6 = { ga: 0, win: [.4, .42, .95], blades: 4, p: 1.25 }, TWIN = { fixedGear: 0, eng: { mount: "prop", at: [.31], r: .42, l: 2.3, p: .98, blades: 3 } };
+  model("light", { ...PT6, R: .85, blades: 3, p: 1.35, gx: 1.6 }, "C208 12.7 15.9, P750 11.8 12.8, GA8 8.9 12.3"); model("low", { ...PT6, ...FAST, R: .85, p: 1.33, tTail: 1, fin: { dorsal: 1 } }, "PC12 14.4 16.3"); model("low", { ...PT6, ...FAST, R: .68, p: 1.15 }, "TBM7 10.7 12.7, TBM8 10.7 12.7, TBM9 10.7 12.8, P46T 9 13.1, M600 9.1 13.2, M700 9 13.2, PC6T 10.9 15.9, EPIC 10.9 13.1");
+  model("low", {}, "P28A 7.3 9.6, P28B 7.5 10.8, PA32 8.4 10, PA38 7 10.4, SR20 7.9 11.7, SR22 7.9 11.7, S22T 7.9 11.7, AA1 5.9 7.5, AA5 6.7 9.6, BE23 7.8 10, BE24 7.8 10, COL3 7.7 11, COL4 7.7 11, TOBA 7.7 10, TAMP 7.7 10, RV4 6.2 7, RV6 6.2 7, RV7 6.2 7.6, RV8 6.4 7.3, RV9 6.2 8.5, RV10 7.4 9.7, RV12 6.1 8.2, RV14 6.4 8.2, GLAS 6.2 7.1");
+  model("low", FAST, "P28R 7.5 10.8, P32R 8.4 11, P32T 8.4 11, PA24 7.6 11, PA46 8.8 13.1, M20P 7.5 10.7, M20T 8.2 11, BE33 8.1 10.2, BE36 8.4 10.2, B36T 8.4 11.5, AC11 7.6 10, NAVI 8.4 10.2, LNC4 7.6 9.2, T34P 7.9 10, BT36 8.4 11.5, DA50 9.2 13.4"); model("low", { tTail: 1 }, "DA40 8.1 11.9, DV20 7.2 10.9"); model("low", { ...FAST, vTail: 1 }, "BE35 8 10.2");
+  model("low", TWIN, "PA23 9.5 11.3, PA27 9.5 11.3, PA30 7.7 11, PA31 10.6 12.4, PA34 8.7 11.9, BE55 8.8 11.5, BE58 9.1 11.5, BE95 7.9 11.5, C310 9.7 11.3, C340 10.5 11.6, C402 11.1 13.4, C414 11.1 13.5, C421 11.1 12.5, AEST 10.6 11.2"); model("low", { ...TWIN, tTail: 1 }, "PA44 8.4 11.8, BE76 8.9 11.6, DA42 8.6 13.4, DA62 9.2 14.6"); model("light", { ...TWIN, struts: 0, fixedGear: 1 }, "P68 9.6 12, BN2P 10.9 14.9");
+  model("low", { fixedGear: 0, vTail: 1, ga: 1, R: .78, eng: { mount: "top", r: .38, l: 2 } }, "SF50 9.4 11.8");
+  // helicopters: rotor blades, skids or wheels, a fan inside the tail (fen), two main rotors (tandem)
+  model("heli", { blades: 2 }, "R22 7 7.7, R44 9 10.1, R66 9 10.1, B06 9.5 10.2, B505 10 11.3, B212 12.9 14.6, UH1 12.9 14.6"); model("heli", { blades: 3 }, "AS50 10.9 10.7, H500 7.6 8, EC30 10.7 10.7, AS55 10.9 10.7");
+  for (const t of ["EC30"]) MODELS[t].o.fen = 1;
+  model("heli", { blades: 4 }, "B407 10.6 10.7, B427 11.4 11.3, B429 12.7 11, B412 12.9 14, A119 11.1 10.8, B105 8.8 9.8, BK17 9.9 11"); model("heli", { blades: 4, fen: 1 }, "EC35 10.2 10.2, EC45 11.7 11, EC20 9.6 10, H160 13.9 13.4"); model("heli", { blades: 5, fen: 1, wheels: 1 }, "EC55 12.7 12.6, AS65 11.6 11.9");
+  model("heli", { blades: 4, wheels: 1, big: 1 }, "H60 15.3 16.4, S92 17.1 17.2, S76 13.2 13.4, S61 16.7 18.9"); model("heli", { blades: 4, wheels: 1 }, "A109 11.4 11"); model("heli", { blades: 5, wheels: 1, big: 1 }, "A139 13.8 13.8, A169 12.2 12.1, A189 14.6 14.6"); model("heli", { blades: 7, wheels: 1, big: 1 }, "H53S 22.3 24.1");
+  model("heli", { blades: 3, wheels: 1, tandem: 1 }, "H47 15.5 18.3, H46 13.7 15.5");
+}
+// one type's shape: its family's, resized part by part (a longer fuselage doesn't grow the wing or the tail), plus what's special about it
+function shape(b, { len, span, R = b.R, tail = span / b.wing?.span, r, p, at, blades, eng, wing, stab, fin, ...flags }) {
+  if (!b.wing) return { ...b, ...flags, blades, rotor: span / len }; // helicopters are drawn at one size, then scaled
+  const kS = span / b.wing.span, kR = R / b.R, er = r ?? b.eng.r * kS;
+  const fit = s => ({ ...s, span: s.span * tail, h: s.h * tail, root: s.root * tail, tip: s.tip * tail, y: ((s.y ?? -b.len * .4) + b.len / 2) * tail - len / 2, z: (s.z ?? .4) * kR });
+  const f = { ...b, len, R, cone: b.cone * b.len * kR / len, gear: b.gear * kR, gx: b.gx * kR || undefined, ...flags,
+    wing: { ...b.wing, span, root: b.wing.root * kS, tip: b.wing.tip * kS, y: b.wing.y * len / b.len, z: b.wing.z * kR, ...wing },
+    stab: { ...fit(b.stab), ...stab }, fin: { ...fit(b.fin), ...fin },
+    eng: { ...b.eng, r: er, l: b.eng.l * er / b.eng.r, p: p ?? b.eng.p * kS, at: at ?? b.eng.at, blades: blades ?? b.eng.blades, ...eng } };
+  if (f.center) { f.fin.z += er * 1.5; f.fin.h -= er; } // the fin stands on the tail engine
+  return f;
+}
 const BY_CAT = { A1: ["light", 9], A2: ["rear", 20], A3: ["narrow", 38], A4: ["narrow", 47], A5: ["wide", 64], A6: ["rear", 18], A7: ["heli", 12] };
 function aircraftFor(raw) {
+  const own = MODELS[raw.t]; // its own shape if we know the type; otherwise the nearest family's, at about the right size
+  if (own) return { ...own, key: raw.t };
   const [fam, len] = TYPES.find(([re]) => re.test(raw.t ?? ""))?.slice(1) ?? BY_CAT[raw.category] ?? ["narrow", 38];
-  return { fam, len };
+  return { fam, len, key: fam };
 }
 console.assert([["B738", "narrow"], ["A21N", "narrow"], ["A388", "quad"], ["B748", "jumbo"], ["B77W", "wide"], ["A310", "wide"], ["A319", "narrow"], ["CRJ9", "rear"],
-  ["E145", "rear"], ["E75L", "narrow"], ["H25B", "rear"], ["C172", "light"], ["C130", "prop"], ["DH8D", "prop"], ["B407", "heli"], ["B462", "narrow"]]
+  ["E145", "rear"], ["E75L", "narrow"], ["H25B", "rear"], ["C172", "light"], ["C130", "prop"], ["DH8D", "prop"], ["B407", "heli"], ["B462", "quad"], ["MD11", "wide"], ["BE20", "prop"], ["SR22", "low"], ["C185", "light"], ["ZZZZ", "narrow"]]
   .every(([t, fam]) => aircraftFor({ t, category: "A3" }).fam === fam) && aircraftFor({ category: "A7" }).fam === "heli", "aircraft families");
+{ const f = t => shape(FAMILY[MODELS[t].fam], MODELS[t].o), a = f("A319"), b = f("A321");
+  console.assert(a.wing.span === b.wing.span && a.fin.h === b.fin.h && b.len > a.len && f("R44").blades === 2, "shape: a stretched version is longer, with the same wing and tail");
+  console.assert(Object.keys(MODELS).every(t => MODELS[t].len > 5 && MODELS[t].o.span > 5), "every aircraft type has a length and a span"); }
 
 const hexCss = c => "#" + c.toString(16).padStart(6, "0"), canvas = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h });
 const tex = cv => Object.assign(new THREE.CanvasTexture(cv), { colorSpace: THREE.SRGBColorSpace, anisotropy: 8 });
@@ -893,13 +981,18 @@ const plan = sp => s => { const T = Math.tan(rad(sp.sweep)), x = s * sp.span / 2
   return { x, y, z: sp.z + Math.tan(rad(sp.dih ?? 0)) * x, c: y - te(Math.max(s, sp.k ?? 0)) }; };
 function wingMesh(g, sp, mat, tips) {
   const at = plan(sp), secs = [0, sp.k || .3, .6, .85, 1].map(s => { const q = at(s); return { p: [q.x, q.y, q.z], c: q.c, th: sp.th * (1 - .3 * s) }; });
-  if (tips) { const q = at(1), h = sp.span * .055; // winglet, curving up and back
+  const q = at(1), h = sp.span * (tips > .01 && tips < 1 ? tips : .055), end = (dx, dy, dz, c, a = 1.4) => ({ p: [q.x + h * dx, q.y - h * dy, q.z + h * dz], c: q.c * c, th: sp.th * .7, a });
+  const add = secs => { const geo = loft(secs); for (const s of [1, -1]) { const m = new THREE.Mesh(geo, mat); m.scale.x = s; g.add(m); } };
+  if (tips === "rake") secs.push(end(.35, .5, .08, .62, 0), end(.6, 1.15, .16, .2, 0)); // swept-back tip, no winglet
+  else if (tips === "fence") add([end(.03, .35, -.35, .35), end(.03, 0, 0, .95), end(.03, .4, .45, .4)]); // small arrowhead above and below
+  else if (tips) { // winglet, curving up and back
+    if (tips === "split") add([end(.02, .1, 0, .7, -.9), end(.25, .6, -.42, .3, -.9)]); // the 737 MAX's second one, pointing down
     secs.push({ p: [q.x + h * .2, q.y - h * .25, q.z + h * .3], c: q.c * .75, th: sp.th * .7, a: .7 }, { p: [q.x + h * .3, q.y - h * .7, q.z + h], c: q.c * .45, th: sp.th * .7, a: 1.4 }); }
-  const geo = loft(secs);
-  for (const s of [1, -1]) { const m = new THREE.Mesh(geo, mat); m.scale.x = s; g.add(m); }
+  add(secs);
 }
 const finMesh = (g, F, mat) => { const T = Math.tan(rad(F.sweep));
-  g.add(new THREE.Mesh(loft([0, .5, 1].map(s => ({ p: [0, F.y - T * F.h * s, F.z + F.h * s], c: F.root + (F.tip - F.root) * s, th: .12 * (1 - .3 * s), a: Math.PI / 2 }))), mat)); };
+  g.add(new THREE.Mesh(loft([0, .5, 1].map(s => ({ p: [0, F.y - T * F.h * s, F.z + F.h * s], c: F.root + (F.tip - F.root) * s, th: .12 * (1 - .3 * s), a: Math.PI / 2 }))), mat));
+  if (F.dorsal) g.add(new THREE.Mesh(loft([[F.dorsal, 0], [-T * F.h * .24, .24]].map(([y, s]) => ({ p: [0, F.y + y, F.z + F.h * s], c: F.root * .8 + (s ? 0 : F.dorsal), th: .07, a: Math.PI / 2 }))), mat)); }; // the low ramp in front of the fin
 
 // Fuselage: a lathe of the side profile, then the tail cone swept up and the nose drooped like the real thing. The texture's v runs tail (0) to nose (1), u around from the top.
 function fuselage(f, mat) {
@@ -938,7 +1031,7 @@ function gearSet(f, root, m) {
   };
   leg(0, 0, f.len / 2 - R * f.nose - R * .5);
   const gx = f.gx ?? R * .8;
-  for (const s of [1, -1]) leg(s * Math.min(gx, R * .6), s * gx, root.y - root.c * .62, f.bogie);
+  for (const s of [1, -1]) leg(s * (f.wingGear ? gx : Math.min(gx, R * .6)), s * gx, root.y - root.c * .62, f.bogie);
   return g;
 }
 
@@ -946,8 +1039,9 @@ function airliner(g, ud) {
   const { f, m } = ud, { len, R } = f, w = f.wing, at = plan(w), root = at(0), q = len / 47, e = f.eng;
   g.add(fuselage(f, m.skin));
   wingMesh(g, w, m.wing, f.tips);
-  wingMesh(g, f.tTail ? { ...f.stab, y: f.fin.y - Math.tan(rad(f.fin.sweep)) * f.fin.h + .3, z: f.fin.z + f.fin.h - .15 } : f.stab, m.wing);
-  finMesh(g, f.fin, m.fin);
+  const up = f.fin.h * f.tTail;
+  wingMesh(g, f.vTail ? { ...f.stab, span: f.stab.span * 1.1, dih: 38 } : f.tTail ? { ...f.stab, y: f.fin.y - Math.tan(rad(f.fin.sweep)) * up + .3 * (f.tTail === 1 || -1), z: f.fin.z + up - .15 * f.tTail } : f.stab, f.vTail ? m.fin : m.wing);
+  if (!f.vTail) finMesh(g, f.fin, m.fin);
   if (f.fairing) g.add(blob(m.belly, [R * .9, root.c * .75, R * .55], [0, root.y - root.c * .45, -R * .58])); // wing-to-body fairing
   if (f.hump) g.add(blob(m.body, [R * .8, len * .17, R * .95], [0, len / 2 - R * f.nose - len * .1, R * .45])); // 747 upper deck
   if (f.struts) for (const s of [1, -1]) { const b = at(f.struts); g.add(rod([s * R * .85, root.y - root.c * .3, -R * .3], [s * b.x, b.y - b.c * .35, b.z], .035, m.wing)); }
@@ -956,6 +1050,11 @@ function airliner(g, ud) {
     nac(side * b.x, b.y + e.l * .45, b.z - e.r * 1.15); g.add(block(m.wing, [e.r * .2, e.l * .8, e.r * .75], [side * b.x, b.y - e.l * .1, b.z - e.r * .4])); } }
   if (e.mount === "tail") { const y = -len / 2 + len * f.cone + e.l * .55, x = R + e.r + .25; for (const side of [1, -1]) {
     nac(side * x, y, R * .35); g.add(block(m.wing, [x - R * .5, e.l * .4, e.r * .25], [side * (x + R * .5) / 2, y - e.l * .5, R * .35])); } }
+  if (e.mount === "over") for (const side of [1, -1]) { const b = at(e.at[0]), z = b.z + e.r * 2; // HondaJet: on posts above the wing
+    nac(side * b.x, b.y - b.c * .35, z); g.add(block(m.wing, [e.r * .25, e.l * .5, e.r * 1.6], [side * b.x, b.y - b.c * .6, b.z + e.r * .8])); }
+  if (e.mount === "top") nac(0, -len * .1, R + e.r * .75);
+  if (f.center) nac(0, -len / 2 + e.l * 1.2, R * .95 + e.r * .6);
+  if (f.dome) { const y = -len * .17, z = R + 3.4; g.add(blob(m.metal, [4.6, 4.6, .9], [0, y, z])); for (const s of [1, -1]) g.add(rod([s, y, R * .7], [s * .5, y, z], .3, m.wing)); } // AWACS radar
   if (e.mount === "prop") for (const s of e.at) { const b = at(s); for (const side of [1, -1]) {
     const n = new THREE.Mesh(lathe([[.55, 0], [.92, -.1], [1, -.3], [.9, -.7], [.4, -1], [0, -1.04]], e.r, e.l), m.eng), pr = propeller(e.p, e.blades, m);
     n.position.set(side * b.x, b.y + e.l * .38, b.z - e.r * .55); pr.position.set(side * b.x, b.y + e.l * .38 + .08, b.z - e.r * .55); g.add(n, pr); ud.spin.push([pr, "y", .045 * side]); } }
@@ -970,23 +1069,32 @@ function airliner(g, ud) {
   for (const s of [1, -1]) ud.landing.push(light(g, 0xfff4dc, [s * lr.x, lr.y + .1, lr.z], 8 * q));
 }
 function heli(g, ud) {
-  const m = ud.m, rotor = new THREE.Group(), tail = new THREE.Group();
+  const { m, f } = ud, n = f.blades ?? 4, rl = 5.4 * Math.min(1.25, (f.rotor ?? .98) / .98) * (f.tandem ? .8 : 1), tail = new THREE.Group();
   g.add(blob(m.body, [1.05, 2.2, 1.15], [0, 1.4, 0]), blob(m.body, [.6, 1.3, .45], [0, .6, 1]));
+  if (f.big || f.tandem) g.add(blob(m.body, [1.08, f.tandem ? 4.6 : 2.6, 1.1], [0, f.tandem ? -1.6 : 0, 0])); // a longer cabin
   const glass = new THREE.Mesh(new THREE.SphereGeometry(1.01, 24, 14, 0, 2 * Math.PI, 0, Math.PI * .36), m.glass); // the cap around +Y is the nose bubble
   glass.scale.set(1.05, 2.2, 1.15); glass.position.set(0, 1.4, .12); g.add(glass);
+  const mainRotor = (y, z, dir) => {
+    const rotor = new THREE.Group(), blade = new THREE.BoxGeometry(rl - .1, n > 2 ? .32 : .42, .06).translate(rl / 2, 0, 0);
+    for (let i = 0; i < n; i++) { const b = new THREE.Mesh(blade, m.tyre); b.rotation.z = i * 2 * Math.PI / n; rotor.add(b); }
+    rotor.add(new THREE.Mesh(new THREE.CircleGeometry(rl, 40), m.disc)); rotor.position.set(0, y, z);
+    g.add(rotor, rod([0, y, z - .65], [0, y, z], .1, m.metal)); ud.spin.push([rotor, "z", .025 * dir]);
+  };
+  mainRotor(f.tandem ? 2.4 : 1.2, f.tandem ? 1.6 : 1.85, 1);
+  if (f.tandem) { mainRotor(-5.4, 2.5, -1); g.add(block(m.fin, [.7, 1.8, 2.1], [0, -5.4, 1])); } // Chinook: the rear rotor stands on a tall pylon
+  else {
   const boom = new THREE.Mesh(new THREE.CylinderGeometry(.35, .16, 6.6, 12), m.body); boom.position.set(0, -3.9, .35); g.add(boom);
   finMesh(g, { h: 1.5, root: 1.1, tip: .6, sweep: 30, y: -6.5, z: .35 }, m.fin);
   wingMesh(g, { span: 2.4, root: .6, tip: .45, sweep: 10, y: -5.4, z: .35, th: .1 }, m.fin);
-  const blade = new THREE.BoxGeometry(5.3, .32, .06).translate(2.65, 0, 0);
-  for (let i = 0; i < 4; i++) { const b = new THREE.Mesh(blade, m.tyre); b.rotation.z = i * Math.PI / 2; rotor.add(b); }
-  rotor.add(new THREE.Mesh(new THREE.CircleGeometry(5.4, 40), m.disc)); rotor.position.set(0, 1.2, 1.85);
-  const tb = new THREE.BoxGeometry(.04, .14, 1.25).translate(0, 0, .6);
-  for (const a of [0, Math.PI]) { const b = new THREE.Mesh(tb, m.tyre); b.rotation.x = a; tail.add(b); }
-  tail.position.set(.3, -7, 1.05);
-  g.add(rotor, tail, rod([0, 1.2, 1.2], [0, 1.2, 1.85], .1, m.metal));
-  for (const s of [1, -1]) g.add(rod([s * .85, -1.1, -1.65], [s * .85, 2.6, -1.65], .06, m.metal), rod([s * .85, 2.6, -1.65], [s * .85, 3.1, -1.35], .06, m.metal),
+  const tb = new THREE.BoxGeometry(.04, .14, f.fen ? .55 : 1.25).translate(0, 0, f.fen ? .3 : .6);
+  if (f.fen) { const ring = new THREE.Mesh(new THREE.TorusGeometry(.68, .16, 10, 28).rotateY(Math.PI / 2), m.fin); ring.position.set(0, -7, .75); g.add(ring); }
+  for (const a of f.fen ? [0, 1, 2, 3, 4, 5, 6, 7].map(i => i * Math.PI / 4) : [0, Math.PI]) { const b = new THREE.Mesh(tb, m.tyre); b.rotation.x = a; tail.add(b); }
+  tail.position.set(f.fen ? 0 : .3, -7, f.fen ? .75 : 1.05); g.add(tail); ud.spin.push([tail, "x", .06]);
+  }
+  if (f.wheels) for (const [x, y] of [[0, 2.7], [1, f.tandem ? -4.6 : -.9], [-1, f.tandem ? -4.6 : -.9]]) { // three wheels instead of skids
+    const w = new THREE.Mesh(new THREE.CylinderGeometry(.28, .28, .22, 16).rotateZ(Math.PI / 2), m.tyre); w.position.set(x, y, -1.45); g.add(w, rod([x * .7, y, -.6], [x, y, -1.45], .07, m.metal)); }
+  else for (const s of [1, -1]) g.add(rod([s * .85, -1.1, -1.65], [s * .85, 2.6, -1.65], .06, m.metal), rod([s * .85, 2.6, -1.65], [s * .85, 3.1, -1.35], .06, m.metal),
     rod([s * .45, .2, -.9], [s * .85, .2, -1.65], .05, m.metal), rod([s * .45, 2, -.9], [s * .85, 2, -1.65], .05, m.metal));
-  ud.spin.push([rotor, "z", .025], [tail, "x", .06]);
   ud.lowClean = ud.lowGear = lowest(g);
   light(g, 0xff3344, [-1.2, -5.6, .35], 1.2); light(g, 0x33ff88, [1.2, -5.6, .35], 1.2); light(g, 0xffffff, [0, -7.25, .4], 1);
   ud.beacons.push(light(g, 0xff2020, [0, -1.2, .8], 1.8));
@@ -1012,8 +1120,8 @@ function sleigh(g, ud) {
   ud.lowClean = ud.lowGear = lowest(g);
 }
 
-function buildModel(fam) {
-  const g = new THREE.Group(), f = FAMILY[fam];
+function buildModel({ fam, o }) {
+  const g = new THREE.Group(), f = o ? shape(FAMILY[fam], o) : FAMILY[fam];
   const ud = g.userData = { f, m: mats(), len: f.len, span: f.span ?? f.wing.span, fixedGear: !!f.fixedGear, gear: null, spin: [], legs: [], beacons: [], strobes: [], landing: [], glows: [] };
   (fam === "heli" ? heli : fam === "sleigh" ? sleigh : airliner)(g, ud);
   g.traverse(o => { o.frustumCulled = false; if (o.isSprite) ud.glows.push(o); }); // no culling: the layer's projection isn't one three.js can cull against
@@ -1029,7 +1137,7 @@ function paintSkin(f, L, text, m) {
   if (f.ga) { c.fillStyle = glass; for (const u of [.25 - du, .75 + du]) c.fillRect((u - .07) * W, Y(len / 2 - nl - .2), .14 * W, (len * .3) * pxL); }
   else {
     const [wh, ww, step] = f.win, yA = len / 2 - nl - R * 1.1, yB = -len / 2 + len * f.cone + R * .3;
-    for (const u of [.25 - du, .75 + du]) {
+    for (const row of f.decks ? [0, 2.7 / circ] : [0]) for (const u of [.25 - du - row, .75 + du + row]) {
       for (let y = yA - 1.6; y > yB + 1.2; y -= step) for (const [x, col] of [[c, glass], [gw, "#ffd6a0"]]) {
         x.fillStyle = col; x.beginPath(); x.ellipse(u * W, Y(y), wh * pxC / 2, ww * pxL / 2, 0, 0, 2 * Math.PI); x.fill(); }
       c.strokeStyle = "rgba(0,0,0,.3)"; c.lineWidth = 2;
@@ -1038,6 +1146,7 @@ function paintSkin(f, L, text, m) {
   }
   const yF = len / 2 - nl * .3, yR = len / 2 - nl * .75; // windscreen, split into panes by thin frames
   for (const s of [0, 1]) { const U = u => (s ? 1 - u : u) * W;
+    if (f.mask) { c.fillStyle = "#0b0e13"; c.beginPath(); for (const [u, y] of [[0, yF + nl * .06], [.165, yF], [.235, yR - nl * .04], [.2, yR - nl * .16], [0, yR]]) c.lineTo(U(u), Y(y)); c.fill(); } // A350-style black mask
     c.fillStyle = glass; c.beginPath(); for (const [u, y] of [[.012, yF], [.15, yF - nl * .05], [.2, yR], [.012, yR + nl * .05]]) c.lineTo(U(u), Y(y)); c.fill();
     c.strokeStyle = hexCss(L.body); c.lineWidth = 3; for (const u of [.07, .13]) { c.beginPath(); c.moveTo(U(u), Y(yF)); c.lineTo(U(u), Y(yR)); c.stroke(); } }
   if (text) {
@@ -1055,11 +1164,15 @@ function paintModel(model, cs) {
   if (f.wingBody) m.wing.color.set(L.body);
   if (f.R) paintSkin(f, L, own?.body ? own.name.replace(/ (Air ?Lines|Airlines)$/i, "").toUpperCase() : "", m);
 }
-// show the model for this family in this airline's paint; models are cached, so switching flights doesn't rebuild them
-function dress(fam, cs) {
-  const key = fam + cs.slice(0, 3);
+// show this aircraft's model in this airline's paint. Only the one on screen is kept: each needs about 10 MB of graphics memory
+function dress(look, cs) {
+  const key = look.key + cs.slice(0, 3);
   if (three.dressed !== key) {
-    const model = three.models[fam] ??= buildModel(fam);
+    if (three.model?.key !== look.key) {
+      three.model?.g.traverse(o => { if (o.isMesh || o.isLine) o.geometry.dispose(); for (const t of ["map", "emissiveMap"]) if (o.material?.[t]) o.material[t].dispose(); o.material?.dispose(); }); // shared ones reload by themselves
+      three.model = { key: look.key, g: buildModel(look) };
+    }
+    const model = three.model.g;
     paintModel(model, cs); three.plane.clear(); three.plane.add(model); three.plane.userData = model.userData; three.dressed = key;
   }
   return three.plane.userData;
@@ -2019,7 +2132,7 @@ function frame(t) {
     // in chase/orbit the map's zoom is for the ground far below; the aircraft's on-screen scale is S.view.zoom
     const z = S.cam === "chase" || S.cam === "orbit" ? S.view.zoom : map.getZoom(), p = toLocal(S.disp.lat, S.disp.lon, S.disp.alt), mpp = 40075016.686 * Math.cos(rad(S.disp.lat)) / (512 * 2 ** z);
     const px = S.cam === "chase" ? 150 : S.cam === "orbit" ? 130 : 54;
-    const look = aircraftFor(S.fix?.raw ?? {}), ud = dress(look.fam, S.cs);
+    const look = aircraftFor(S.fix?.raw ?? {}), ud = dress(look, S.cs);
     const trueSc = look.len / ud.len;  // real length / the model's
     const fixedSc = Math.max(trueSc, px * mpp / ud.len), tz = Math.min(1, Math.max(0, (z - 14) / 2.5)); // tz: 0 at zoom 14 → 1 at 16.5
     const sc = fixedSc ** (1 - tz) * trueSc ** tz;  // blend in log space so the size change feels even
