@@ -24,7 +24,7 @@ def sources(path):
         return 300, [f"https://aviationweather.gov/api/data/metar?ids={m[1]}&format=json"]
     # built here by answer(), not passed through from one URL
     if path == "/airports":
-        return 600, []
+        return 86400, []  # built from lists that are downloaded once a day
     if TYPE.match(path) or (FIND.match(path) and path != "/find/-/-"):
         return 20, []
     return None
@@ -38,10 +38,35 @@ def fetch(url, secs=15):
     body, _, code = out.rpartition(b"\n")
     return body, int(code) if code.isdigit() else 502
 
+def fetch_json(url):
+    """fetch, but a 502 unless the answer is what the source should send: weather reports, or flight data with a list of aircraft"""
+    body, code = fetch(url)
+    weather = "/metar?" in url
+    if weather and code == 204:
+        return b"[]", 200  # this airport has no report; the page knows an empty list, and it can be cached
+    if code != 200:
+        return None, code
+    try:
+        j = json.loads(body)
+        rows = j if weather else j.get("ac") or []
+        ok = isinstance(rows, list) and all(isinstance(r, dict) for r in rows)
+    except (ValueError, AttributeError):
+        ok = False
+    return (body, 200) if ok else (None, 502)
+
 def first_ok(urls):
     """the first source that answers; if none does, the last one's status (e.g. 429 rate limit), so the page can say what happened"""
-    for url in urls:
-        body, code = fetch(url)
+    with lock:
+        busy = time.monotonic() - last["adsb.fi"] < 1
+    for url in reversed(urls) if busy else urls:
+        if "adsb.fi" in url:
+            with lock:
+                now = time.monotonic()
+                if now - last["adsb.fi"] < 1:  # its limit is 1 request a second
+                    body, code = None, 429
+                    continue
+                last["adsb.fi"] = now
+        body, code = fetch_json(url)
         if code == 200:
             break
     return body, code
@@ -49,7 +74,9 @@ def first_ok(urls):
 # Shared by every visitor: identical requests within a few seconds reuse one answer, and the whole server sends at most
 # UPSTREAM_PER_SEC data requests a second, so a busy public page can't push this machine past the sources' rate limits.
 UPSTREAM_PER_SEC = 2
+MAX_QUEUED = 10  # searches, and weather reports, being answered or waiting for a turn; more are refused
 lock, cache, recent, inflight, page = threading.Lock(), {}, collections.deque(), {}, [None, b""]
+last = collections.defaultdict(lambda: -9.0)  # when the last search, weather report and adsb.fi request went out
 
 def take_upstream_slot(now):
     while recent and now - recent[0] >= 1:
@@ -62,19 +89,37 @@ def take_upstream_slot(now):
 # The flight finder: adsb.lol's route list (which flight numbers fly between which airports) and airport list.
 data, data_lock = {}, threading.Lock()
 
+LISTS = {"routes.csv": b"AirportCodes", "airports.csv": b"ICAO"}  # a column each must have, or it isn't the list
+MAX_ROUTES = 25000  # the busiest city, London with 8 airports, has about 23,500
+scanning = threading.Lock()  # one search at a time reads through the route list: it keeps a processor core busy
+
+def download(name):
+    """puts a fresh copy in data, or keeps the old one if there is one; either way with the time to try again"""
+    old = data.get(name, (0, b""))[1]
+    try:
+        gz, code = fetch(f"https://vrs-standing-data.adsb.lol/{name}.gz", 60)
+        body = gzip.decompress(gz) if code == 200 else b""
+        if LISTS[name] not in body[:200]:
+            raise ValueError(f"not the expected list (status {code})")
+        data[name] = time.monotonic() + 86400, body
+    except Exception as e:
+        print(f"{name}: {e!r}", flush=True)
+        data[name] = time.monotonic() + (3600 if old else 60), old
+
 def dataset(name):
-    """routes.csv or airports.csv as bytes, downloaded once a day; an old copy is kept if a refresh fails"""
+    """routes.csv or airports.csv as bytes, downloaded once a day; the old copy is used meanwhile, and if a refresh fails"""
     with data_lock:
-        at, body = data.get(name, (0, b""))
-        if not body or time.monotonic() - at > 86400:
-            gz, code = fetch(f"https://vrs-standing-data.adsb.lol/{name}.gz", 60)
-            if code == 200:
-                body = gzip.decompress(gz)
-            elif not body:
-                raise OSError(f"{name}: {code}")
-            # after a failed refresh the old copy is good for another hour
-            data[name] = (time.monotonic() if code == 200 else time.monotonic() - 82800, body)
-        return body
+        due, body = data.get(name, (0, b""))
+        if time.monotonic() >= due:
+            if body:
+                data[name] = time.monotonic() + 3600, body  # so only one refresh starts
+                threading.Thread(target=download, args=(name,), daemon=True).start()
+            else:
+                download(name)
+                body = data[name][1]
+    if not body:
+        raise OSError(f"{name} isn't available")
+    return body
 
 def routes_between(orig, dest):
     """{callsign: "KATL-KORF-KATL"} for flights that stop at one of orig and later at one of dest (an empty set = anywhere)"""
@@ -88,30 +133,39 @@ def routes_between(orig, dest):
             i, stops = end, f[-1].split("-")
             if re.fullmatch("[A-Z0-9]{2,8}", f[0]) and any((not orig or a in orig) and (not dest or b in dest) for n, a in enumerate(stops) for b in stops[n + 1:]):
                 found[f[0]] = f[-1]
+                if len(found) > MAX_ROUTES:
+                    return found
     return found
 
-def wait_turn():
-    """wait for an upstream slot instead of failing: a search runs once, not every few seconds"""
+def wait_turn(kind):
+    """wait for a turn instead of failing: a search runs once, not every few seconds. One a second, so flight polls always have a slot."""
     while True:
         with lock:
-            if take_upstream_slot(time.monotonic()):
+            now = time.monotonic()
+            if now - last[kind] >= 1 and (kind == "weather" or take_upstream_slot(now)):  # weather comes from another service
+                last[kind] = now
                 return
-        time.sleep(.2)
+        time.sleep(.1)
 
 def flying(types):
     """aircraft of these types in the air, with only the fields the page shows (the full answer can pass 500 KB)"""
-    wait_turn()
-    body, code = fetch(f"https://api.adsb.lol/v2/type/{types}")  # adsb.fi has no search by type
+    wait_turn("search")
+    body, code = fetch_json(f"https://api.adsb.lol/v2/type/{types}")  # adsb.fi has no search by type
     if code != 200:
         return None, code
     keep = "hex", "flight", "r", "t", "lat", "lon", "alt_baro", "gs", "track"
     return json.dumps({"ac": [{k: a[k] for k in keep if k in a} for a in json.loads(body).get("ac") or [] if "lat" in a and a.get("alt_baro") != "ground"]}).encode(), 200
 
 def find(orig, dest):
-    routes, ac = routes_between(orig, dest), []
+    wait_turn("search")  # before reading the list, so searches that match nothing take turns too
+    with scanning:
+        routes, ac = routes_between(orig, dest), []
+    if len(routes) > MAX_ROUTES:
+        return "too many flights: pick fewer airports", 400
     names = list(routes)
-    for n in range(0, len(names), 1000):  # a busy airport has about 2,500 flight numbers; 1,000 fit in one request
-        wait_turn()
+    for n in range(0, len(names), 1000):  # a busy airport has thousands of flight numbers; 1,000 fit in one request
+        if n:
+            wait_turn("search")
         body, code = first_ok([u + ",".join(names[n:n + 1000]) for u in CALLSIGN_SOURCES])
         if code != 200:
             return None, code
@@ -126,7 +180,7 @@ def airports():
         for a in rows if a["ICAO"].encode() in used and re.fullmatch("[A-Z0-9]{3}", a["IATA"])]).encode()
 
 def answer(path, urls):
-    """(body, status) for a page request that isn't cached"""
+    """(body, status) for a page request that isn't cached; when it fails, the body is None or says why"""
     try:
         if path == "/airports":
             return airports(), 200
@@ -134,10 +188,53 @@ def answer(path, urls):
             return flying(m[1])
         if m := FIND.match(path):
             return find(*({*g.split(",")} - {"-"} for g in m.groups()))
-    except (OSError, ValueError, KeyError) as e:  # a list couldn't be downloaded, or isn't in the format expected
-        print("flight finder:", e, flush=True)
+        if WX.match(path):
+            wait_turn("weather")
+        return first_ok(urls)
+    except Exception as e:  # whatever a source sent or didn't: the visitor gets an answer, and nothing is cached
+        print(f"{path[:100]}: {e!r}", flush=True)
         return None, 502
-    return first_ok(urls)
+
+QUEUES = ("/find/", "/type/"), ("/wx/",)
+
+def shared(path, ttl, urls):
+    """(gzipped body, status, what went wrong) from the cache, from the same request already running, or from upstream.
+    It never writes to a visitor: one who reads slowly would keep everybody else waiting."""
+    with lock:
+        now = time.monotonic()
+        expires, gz = cache.get(path, (0, None))
+        if now < expires:
+            return gz, 200, ""
+        run = inflight.get(path)
+        first = not run
+        if first:
+            # the cap protects the flight-data sources; searches and weather wait for their own turns
+            if path.startswith("/api/") and not take_upstream_slot(now):
+                return None, 429, "busy: too many requests this second"  # the page backs off and retries
+            if any(path.startswith(q) and sum(p.startswith(q) for p in inflight) >= MAX_QUEUED for q in QUEUES):
+                return None, 503, "busy: too many searches are waiting, try again in a few seconds"
+            run = inflight[path] = threading.Event()
+            run.result = None, 502, "upstream error"
+            for k in [k for k, (expires, _) in cache.items() if now >= expires]:
+                del cache[k]  # keep the cache from growing without bound
+    if not first:
+        # another visitor is already fetching this exact answer: share theirs instead of spending a second upstream request
+        run.wait(60)  # the first flight search of the day downloads the route list
+        return run.result
+    try:
+        body, code = answer(path, urls)
+        if code == 200:
+            gz = gzip.compress(body, 5)  # traffic lists run to hundreds of KB; they shrink about 5x
+            run.result = gz, 200, ""
+            with lock:
+                cache[path] = time.monotonic() + ttl, gz
+        else:
+            run.result = None, code if code >= 400 else 502, body or "upstream error"
+    finally:
+        with lock:
+            del inflight[path]
+        run.set()
+    return run.result
 
 def page_gz():
     """index.html, compressed once and again whenever the file changes (so an update shows without a restart)"""
@@ -151,48 +248,26 @@ def page_gz():
 class H(http.server.BaseHTTPRequestHandler):
     timeout = 30  # drop a connection that goes quiet, so idle ones can't pile up
 
+    def version_string(self):
+        return "vector"  # not which Python this is
+
+    def end_headers(self):  # every answer, errors too
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        super().end_headers()
+
     def log_request(self, *a):
         pass  # every visitor polls every 3 s: a line each would fill the disk. Errors are still logged.
 
     def do_GET(self):
         if self.path.split("?")[0] in PAGES:
             return self.reply(page_gz(), "text/html; charset=utf-8", "no-cache")  # no-cache: browsers re-check, so updates show up
-        src = sources(self.path)
+        path = "/".join(",".join(sorted(set(p.split(",")))) for p in self.path.split("/"))  # A,B and B,A are one search
+        src = sources(path)
         if src is None:
-            return self.send_error(400 if self.path.startswith(("/api/", "/wx/", "/find/", "/type/")) else 404)
-        ttl, urls = src
-        now = time.monotonic()
-        with lock:
-            hit = cache.get(self.path)
-            if hit and now - hit[0] < ttl:
-                return self.reply(hit[1])
-            wait = inflight.get(self.path)
-            if not wait:
-                # the cap protects the flight-data sources; searches wait for their own turns, and the rest comes from other services
-                if self.path.startswith("/api/") and not take_upstream_slot(now):
-                    return self.send_error(429, "busy: too many requests this second")  # the page backs off and retries
-                done = inflight[self.path] = threading.Event()
-                done.code = 502
-                for k in [k for k, (t, _) in cache.items() if now - t > 600]:
-                    del cache[k]  # keep the cache from growing without bound
-        if wait:
-            # another visitor is already fetching this exact answer: share theirs instead of spending a second upstream request
-            wait.wait(60)  # the first flight search of the day downloads the route list
-            with lock:
-                hit = cache.get(self.path)
-            return self.reply(hit[1]) if wait.code == 200 and hit else self.send_error(wait.code if wait.code >= 400 else 502, "upstream error")
-        try:
-            body, done.code = answer(self.path, urls)
-            if done.code == 200:
-                gz = gzip.compress(body, 5)  # traffic lists run to hundreds of KB; they shrink about 5x
-                with lock:
-                    cache[self.path] = (now, gz)
-                return self.reply(gz)
-            self.send_error(done.code if done.code >= 400 else 502, "upstream error")
-        finally:
-            with lock:
-                del inflight[self.path]
-            done.set()
+            return self.send_error(400 if path.startswith(("/api/", "/wx/", "/find/", "/type/")) else 404)
+        gz, code, why = shared(path, *src)
+        self.reply(gz) if code == 200 else self.send_error(code, why)
 
     def do_HEAD(self):
         self.reply(page_gz(), "text/html; charset=utf-8", "no-cache") if self.path.split("?")[0] in PAGES else self.send_error(404)

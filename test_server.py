@@ -1,7 +1,7 @@
 # python3 test_server.py — checks the proxy without touching the real data sources
-import threading, time, gzip, json, urllib.request, urllib.error, http.server, server
+import threading, time, gzip, json, socket, urllib.request, urllib.error, http.server, server
 
-calls = []
+calls, special = [], {}  # special: part of a URL -> (body, status) to answer it with
 FILES = {
     "routes.csv": "\ufeffCallsign,Code,Number,AirlineCode,AirportCodes\r\nDAL1336,DAL,1336,DAL,KATL-KORF-KATL\r\nFFT3071,FFT,3071,FFT,KORF-KATL\r\n"
                   "DAL2338,DAL,2338,DAL,KATL-KORF\r\nFFT1306,FFT,1306,FFT,KMCO-KATL-KBDL",
@@ -9,7 +9,9 @@ FILES = {
                     "4NA0,Lindvig Airstrip,4NA0,,Williston,US,48,-103,2180\r\n",
 }
 def fake_fetch(url, secs=15):
-    calls.append(url); time.sleep(.3)
+    calls.append(url); time.sleep(.1)
+    for part, answer in special.items():
+        if part in url: return answer
     if "/v2/type/" in url:
         return json.dumps({"ac": [{"flight": "UAE1", "t": "A388", "lat": 1, "lon": 2, "alt_baro": 38000, "mlat": []}, {"flight": "UAE2", "lat": 1, "lon": 2, "alt_baro": "ground"}, {"flight": "UAE3"}]}).encode(), 200
     for name, text in FILES.items():
@@ -17,6 +19,7 @@ def fake_fetch(url, secs=15):
     return b'{"ac":[]}', 200
 server.fetch = fake_fetch
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.H)
+srv.handle_error = lambda *a: None  # visitors here hang up on purpose
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{srv.server_port}"
 
@@ -55,4 +58,63 @@ assert get("/find/-/-")[0] == 400 and get("/find/KORF/x;y")[0] == 400
 # planes of one type: only those in the air with a position, and only the fields the page uses
 assert json.loads(get("/type/A388,B748")[1]) == {"ac": [{"flight": "UAE1", "t": "A388", "lat": 1, "lon": 2, "alt_baro": 38000}]} and calls[-1].endswith("/v2/type/A388,B748")
 assert get("/type/")[0] == 400 and get("/type/A388;x")[0] == 400
+
+def fresh(**answers):
+    """nothing cached and every turn free; answers: routes, airports, metar, type or callsign=(body, status)"""
+    for d in (server.cache, server.recent, server.last, calls, special): d.clear()
+    special.update({{"routes": "routes.csv", "airports": "airports.csv"}.get(k, f"/{k}"): v for k, v in answers.items()})
+def together(*paths):
+    out = [None] * len(paths)
+    ts = [threading.Thread(target=lambda i=i, p=p: out.__setitem__(i, get(p))) for i, p in enumerate(paths)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    return [o[0] for o in out]
+
+# someone who asks for a big answer and doesn't read it holds up nobody: not when it's new, not when it's cached
+fresh(callsign=(json.dumps({"ac": [{"x": "y" * 8_000_000}]}).encode(), 200))
+for held in "new", "cached":
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2048); s.connect(("127.0.0.1", srv.server_port))
+    s.sendall(b"GET /api/v2/callsign/BIG1 HTTP/1.0\r\n\r\n"); time.sleep(.8)
+    assert not server.inflight and server.lock.acquire(timeout=1), held
+    server.lock.release(); s.close()
+
+# searches leave room for flight polls, and only so many can wait
+fresh(); server.MAX_QUEUED = 2
+polls = []; t = threading.Thread(target=lambda: polls.append(together("/type/A001", "/type/A002", "/type/A003"))); t.start(); time.sleep(.1)
+assert get("/api/v2/callsign/POLL1")[0] == 200
+t.join(); assert sorted(polls[0]) == [200, 200, 503], polls
+server.MAX_QUEUED = 10
+
+# two flights in one second: adsb.fi (1 request a second) gets one of them, adsb.lol the other
+fresh(); assert together("/api/v2/callsign/TWO1", "/api/v2/callsign/TWO2") == [200, 200]
+assert sorted("adsb.fi" in c for c in calls) == [False, True], calls
+
+# weather: "no report" is an answer and is kept; different airports take turns
+fresh(metar=(b"", 204)); assert get("/wx/KZZZ")[1] == get("/wx/KZZZ")[1] == b"[]" and len(calls) == 1, calls
+t0 = time.monotonic(); assert get("/wx/KZZY")[0] == 200 and time.monotonic() - t0 > .5
+
+# the cache: any order of types is one entry, its time counts from the answer's arrival, and old entries go
+fresh(); server.cache["/old"] = 0, b""
+get("/type/B748,A388"); t0 = time.monotonic(); assert get("/type/A388,B748")[0] == 200 and len(calls) == 1, calls
+assert list(server.cache) == ["/type/A388,B748"] and server.cache["/type/A388,B748"][0] - t0 > 19.5
+
+# a search that matches too much is refused
+fresh(); server.MAX_ROUTES = 1; assert get("/find/KORF/KATL")[0] == 400 and not calls; server.MAX_ROUTES = 25000
+
+# answers in an unexpected form: a 502, not kept, and the next source is tried when there is one
+for body in b"null", b"[]", b'{"ac":[null]}', b'{"ac":"none"}', b"<html>":
+    fresh(type=(body, 200), callsign=(body, 200))
+    assert get("/type/A388")[0] == get("/api/v2/callsign/BAD1")[0] == 502 and not server.cache and len(calls) == 3, (body, calls)
+
+# the route list: a failed, cut-off or wrong download is a 502 and isn't tried again at once
+good = gzip.compress(FILES["routes.csv"].encode())
+for bad in (None, 502), (good[:60], 200), (gzip.compress(b"moved"), 200):
+    fresh(routes=bad); server.data.clear()
+    assert together("/find/KORF/KATL", "/find/KORF/KBDL") == [502, 502] and len(calls) == 1, (bad, calls)
+# when it's a day old, the old copy answers while a new one is fetched, and stays if that fails
+fresh(routes=(None, 502)); server.data["routes.csv"] = 0, gzip.decompress(good)
+t0 = time.monotonic(); assert between("KORF", "KATL") == {"DAL1336", "FFT3071"} and time.monotonic() - t0 < .2
+time.sleep(.5); assert between("KORF", "KATL") == {"DAL1336", "FFT3071"} and len(calls) == 1, calls
+
+for path in "/", "/nope":  # errors too
+    h = get(path)[2]; assert (h["Server"], h["X-Content-Type-Options"], h["Content-Security-Policy"]) == ("vector", "nosniff", "frame-ancestors 'none'")
 print("ok")

@@ -7,6 +7,16 @@ services:
       - "8787:8787"  # also open on your home network at http://<homelab-ip>:8787
     logging:  # keep Docker's log file from growing without limit
       options: { max-size: "5m", max-file: "2" }
+    # anyone with the public link can reach this container: keep it from taking over the machine
+    init: true  # so it stops at once instead of after 10 seconds
+    mem_limit: 512m
+    pids_limit: 512  # each open connection is a thread
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsI", "http://127.0.0.1:8787/"]
+      interval: 60s
+      timeout: 10s
 
   # Public link through a Cloudflare Tunnel: no ports opened on your router. It only starts when .env (next to this
   # file) contains COMPOSE_PROFILES=public and TUNNEL_TOKEN=... (see README).
