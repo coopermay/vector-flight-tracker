@@ -1205,18 +1205,42 @@ function guessDest(f, uses, by = aptBy) {
     return [{ a, s: 1.09 * Math.log(n) - .82 * Math.log1p((off / 6) ** 2) * within(d / 45, .1, 1) - (off > 100 ? 1.5 : 0) // planes turn a lot close in
       - 1.79 * within((need * .8 - d) / 20, 0, 10) - (f.vr < -600 ? 4.97 * Math.log1p(d / 300) : f.vr <= 600 ? 1.54 * Math.log1p(d / 500) : 0) }];
   });
-  const top = Math.max(...all.map(x => x.s)), best = all.find(x => x.s === top);
-  return best && { a: best.a, p: 1 / all.reduce((t, x) => t + Math.exp(x.s - top), 0) };
+  all.sort((x, y) => y.s - x.s);
+  const sum = all.reduce((t, x) => t + Math.exp(x.s - all[0].s), 0), cities = []; // airports of one city count together: "New York, JFK or LGA"
+  for (const { a, s } of all) {
+    const p = Math.exp(s - all[0].s) / sum, c = cities.find(c => place(c.at[0]) === place(a) && dist(c.at[0], a) < 80);
+    if (!c) cities.push({ at: [a], first: p, p }); else { c.p += p; if (c.at.length < 2 && p > c.first / 3) c.at.push(a); }
+  }
+  return cities.sort((x, y) => y.p - x.p).slice(0, 2); // the two likeliest, p: 0 to 1
 }
-{ const by = { A: { lat: 40, lon: -80 }, B: { lat: 30, lon: -90 }, C: { lat: 41, lon: -90 } }, f = { lat: 40, lon: -82, alt: 24000, track: 90, vr: -1500 };
-  console.assert(guessDest(f, { A: 50, B: 90, C: 90 }, by).a === by.A && guessDest(f, { A: 50, B: 90, C: 90 }, by).p > .8 && !guessDest(f, {}, by), "guessDest: descending towards A"); }
+// what to say about where it's going, in big and in small letters
+function guessText([x, y] = []) {
+  const sure = p => `${Math.min(95, Math.round(p * 20) * 5)}%`, city = c => place(c.at[0]) + (c.at[1] ? `, ${c.at[0].iata} or ${c.at[1].iata}` : "");
+  if (x?.p < .8 && y && y.p >= x.p / 2 && x.p + y.p >= .6) return [`${x.at[0].iata} / ${y.at[0].iata}?`, `${place(x.at[0])} (${sure(x.p)}) or ${place(y.at[0])} (${sure(y.p)})`];
+  if (x?.p >= .5) return [`${x.at[0].iata}?`, `${x.p >= .8 ? "Likely" : "Maybe"} going to ${city(x)} (${sure(x.p)} sure)`];
+  return ["Not sure", "Too many places it could be going"];
+}
+{ const by = { A: { iata: "A", lat: 40, lon: -80 }, B: { iata: "B", lat: 30, lon: -90 }, C: { iata: "C", lat: 41, lon: -90 } }, f = { lat: 40, lon: -82, alt: 24000, track: 90, vr: -1500 };
+  console.assert(guessDest(f, { A: 50, B: 90, C: 90 }, by)[0].at[0] === by.A && guessDest(f, { A: 50, B: 90, C: 90 }, by)[0].p > .8 && !guessDest(f, {}, by).length, "guessDest: descending towards A");
+  const c = (iata, p) => ({ at: [{ iata, location: iata }], p }), t = (...a) => guessText(a)[1];
+  console.assert(t(c("BOS", .35), c("JFK", .35)) === "BOS (35%) or JFK (35%)" && t(c("LAS", .99), c("LAX", .01)) === "Likely going to LAS (95% sure)" && t(c("LAS", .6), c("LAX", .1)) === "Maybe going to LAS (60% sure)"
+    && t(c("A", .3), c("B", .2)) === t() && t(c("A", .3), c("B", .2)).startsWith("Too many"), "guessText: one place, two, or not sure"); }
 const usesOf = {}; // airline → its airports, or null while loading
-function updateGuess(f) { // S.guess: the likely destination, once it's fairly sure
+function updateGuess(f) { // S.guess: the likeliest destinations, or null while there is nothing to go by
   const code = S.cs.match(/^([A-Z]{3})\d/)?.[1], hidden = f.raw.dbFlags & 12; // its owner asked not to be tracked (LADD or PIA)
   if (S.route || !code) return S.guess = null;
   if (!(code in usesOf)) { usesOf[code] = null; Promise.all([getJson("/airline/" + code), loadAirports()]).then(([u]) => usesOf[code] = u).catch(() => setTimeout(() => delete usesOf[code], 60e3)); }
-  const g = !hidden && !f.onGround && f.alt >= 2500 && usesOf[code] && guessDest(f, usesOf[code]);
-  S.guess = g && g.p >= (g.a === S.guess?.a ? .6 : .8) ? g : null; // easier to keep than to get, so it doesn't flicker
+  if (hidden || !usesOf[code] || f.onGround || f.alt < 2500) return; // low down it circles and turns: keep the last guess
+  const g = guessDest(f, usesOf[code]); S.guess = g.length ? g : null;
+}
+// no listed route: the guess, or why there isn't one
+function noRouteText(cs, f) {
+  const code = cs.match(/^([A-Z]{3})\d/)?.[1], uses = usesOf[code];
+  if (isPrivate(cs, f.raw, uses)) return ["Private flight", "No destination listed"];
+  if (f.raw.dbFlags & 12) return ["No route", "Not guessed: it asked not to be tracked"];
+  if (S.guess) return guessText(S.guess);
+  if (code && uses === null) return ["No route", "Working out where it's going…"];
+  return ["No route", code && Object.keys(uses ?? {}).length ? f.onGround ? "Can't guess until it's in the air" : "Too low to guess where it's going" : "Can't guess where it's going"];
 }
 // flying under its own tail number, or a small plane of an operator with no airline network (NetJets); never military
 function isPrivate(cs, a, uses) {
@@ -1350,7 +1374,7 @@ async function poll() {
       S.disp = { lat: fix.lat, lon: fix.lon, alt: fix.alt }; S.hdg = fix.track;
       if ((was?.hex ?? S.trailHex ?? fix.hex) !== fix.hex) { S.samples = []; S.con = []; } // that trail belongs to a different aircraft
     }
-    const tookOff = was?.onGround && !fix.onGround;
+    const tookOff = was?.onGround && !fix.onGround; if (other || tookOff) S.guess = null;
     if (other || tookOff || fix.at - was.at > 600e3) { // a first position, a takeoff, or back after 10 minutes of silence: which leg is it on?
       let leg = S.legs ? pickLeg(tookOff ? { ...fix, vr: 1 } : fix, S.legs) : null; // just off the ground it's leaving, whatever the first climb rate says
       // airlines reuse flight numbers, so the route database can return another leg: drop a route the aircraft is nowhere near
@@ -1699,13 +1723,9 @@ function updateBoard() {
 
   updateGuess(f);
   if (eta) showEta();
-  else if (S.guess) {
-    S.eta = null; $("etaT").textContent = `${S.guess.a.iata}?`;
-    $("etaSub").textContent = `Likely going to ${place(S.guess.a)} (${Math.min(95, Math.round(S.guess.p * 20) * 5)}% sure)`;
-  } else {
-    const own = !dest && isPrivate(S.cs, a, usesOf[S.cs.slice(0, 3)]);
-    S.eta = null; $("etaT").textContent = phase === "Landed" ? "Landed" : dest ? "—" : own ? "Private flight" : "No route";
-    $("etaSub").textContent = phase === "Landed" ? `At ${place(dest)}` : own ? "No destination listed" : !dest ? "So no arrival estimate" : f.onGround ? "Waiting for takeoff" : "No speed reported";
+  else {
+    S.eta = null;
+    [$("etaT").textContent, $("etaSub").textContent] = phase === "Landed" ? ["Landed", `At ${place(dest)}`] : dest ? ["—", f.onGround ? "Waiting for takeoff" : "No speed reported"] : noRouteText(S.cs, f);
   }
   if (S.cs === "SANTA") { $("etaT").textContent = "Dec 24"; $("etaSub").textContent = "Next delivery run"; }
 }

@@ -90,5 +90,6 @@ Then open http://localhost:8787. Needs Python 3.8+ and `curl`. Set `HOST=0.0.0.0
 
 Everything is community or public data: routes can be wrong (airlines reuse flight numbers) and arrival times are
 estimates, typically within ±10 minutes once the aircraft is cruising. When an airline flight has no usable route,
-"Likely going to…" is a guess from its heading, height and where that airline flies. It shows only when it is fairly sure
-(right about 93% of the time in a test on 1,943 flights), and never for private operators or aircraft whose owners asked not to be tracked.
+the page guesses from its heading, height and where that airline flies, and says how sure it is: one place, two when it's
+torn, or "Not sure". In a test on 3,353 flights with their routes hidden, "Likely" was right 93% of the time, "Maybe" 70%
+and one of the two places 78%. It never guesses for private operators or aircraft whose owners asked not to be tracked.
