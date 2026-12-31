@@ -5,7 +5,7 @@ calls, special = [], {}  # special: part of a URL -> (body, status) to answer it
 FILES = {
     "routes.csv": "\ufeffCallsign,Code,Number,AirlineCode,AirportCodes\r\nDAL1336,DAL,1336,DAL,KATL-KORF-KATL\r\nFFT3071,FFT,3071,FFT,KORF-KATL\r\n"
                   "DAL2338,DAL,2338,DAL,KATL-KORF\r\nFFT1306,FFT,1306,FFT,KMCO-KATL-KBDL",
-    "airports.csv": "\ufeffCode,Name,ICAO,IATA,Location,CountryISO2,Latitude,Longitude,AltitudeFeet\r\nORF,Norfolk International Airport,KORF,ORF,Norfolk,US,36.89,-76.2,26\r\n"
+    "airports.csv": "\ufeffCode,Name,ICAO,IATA,Location,CountryISO2,Latitude,Longitude,AltitudeFeet\r\nORF,Norfolk International Airport,KORF,ORF,Norfolk,US,36.89,-76.2,26\r\nATL,Atlanta Airport,KATL,ATL,Atlanta,US,33.64,-84.43,1026\r\n"
                     "4NA0,Lindvig Airstrip,4NA0,,Williston,US,48,-103,2180\r\n",
 }
 def fake_fetch(url, secs=15):
@@ -52,7 +52,8 @@ time.sleep(1); calls.clear()                                               # cle
 code, body, _ = get("/find/KORF/KATL")
 assert code == 200 and json.loads(body) == {"routes": {"DAL1336": "KATL-KORF-KATL", "FFT3071": "KORF-KATL"}, "ac": []}, (code, body)
 assert len(calls) == 1 and calls[0].endswith("/callsign/DAL1336,FFT3071"), calls  # one request for all; the route list isn't downloaded again
-assert json.loads(get("/airports")[1]) == [["KORF", "ORF", "Norfolk", "Norfolk International Airport", "US", 36.89, -76.2]]
+assert json.loads(get("/airports")[1]) == [["KATL", "ATL", "Atlanta", "Atlanta Airport", "US", 33.64, -84.43, 106000000],
+    ["KORF", "ORF", "Norfolk", "Norfolk International Airport", "US", 36.89, -76.2, 4890000]]  # busiest first
 assert get("/find/-/-")[0] == 400 and get("/find/KORF/x;y")[0] == 400
 
 # planes of one type: only those in the air with a position, and only the fields the page uses

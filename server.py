@@ -12,6 +12,8 @@ FIND = re.compile(r"^/find/(-|[A-Z0-9]{4}(?:,[A-Z0-9]{4}){0,11})/(-|[A-Z0-9]{4}(
 TYPE = re.compile(r"^/type/([A-Z0-9]{2,4}(?:,[A-Z0-9]{2,4}){0,11})$")  # every aircraft of these types that is flying
 PAGES = {"/", "/index.html"}  # the only file served: nothing else in this folder (e.g. a .env with secrets) is reachable
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")
+# shortcut: a snapshot of Wikidata's yearly figures (Dec 2026, latest full year known), only as good as that; redo it when an airport opens or closes
+PASSENGERS = os.path.join(os.path.dirname(PAGE), "passengers.csv")
 
 def sources(path):
     """(seconds a response stays fresh, upstream URLs to try in order) for a page request; None if the page doesn't use it."""
@@ -173,11 +175,16 @@ def find(orig, dest):
     return json.dumps({"routes": routes, "ac": ac}).encode(), 200
 
 def airports():
-    """[ICAO, IATA, city, name, country, lat, lon] for every airport some flight in the route list uses"""
-    used = set(re.findall(rb"[A-Z0-9]{4}(?=[-\r\n])", dataset("routes.csv")))
+    """[ICAO, IATA, city, name, country, lat, lon, passengers a year or 0 if unknown] for every airport some flight in the
+    route list uses, busiest first. Passengers, not flight numbers: airlines that change those daily put Gatwick above Heathrow."""
+    used = collections.Counter(re.findall(rb"[A-Z0-9]{4}(?=[-\r\n])", dataset("routes.csv")))
     rows = csv.DictReader(dataset("airports.csv").decode("utf-8-sig").splitlines())
-    return json.dumps([[a["ICAO"], a["IATA"], a["Location"], a["Name"], a["CountryISO2"], float(a["Latitude"]), float(a["Longitude"])]
-        for a in rows if a["ICAO"].encode() in used and re.fullmatch("[A-Z0-9]{3}", a["IATA"])]).encode()
+    with open(PASSENGERS) as f:
+        people = {a["IATA"]: int(a["PassengersAYear"]) for a in csv.DictReader(f)}
+    found = [a for a in rows if a["ICAO"].encode() in used and re.fullmatch("[A-Z0-9]{3}", a["IATA"])]
+    found.sort(key=lambda a: (people.get(a["IATA"], 0), used[a["ICAO"].encode()]), reverse=True)
+    return json.dumps([[a["ICAO"], a["IATA"], a["Location"], a["Name"], a["CountryISO2"], float(a["Latitude"]), float(a["Longitude"]), people.get(a["IATA"], 0)]
+        for a in found]).encode()
 
 def answer(path, urls):
     """(body, status) for a page request that isn't cached; when it fails, the body is None or says why"""

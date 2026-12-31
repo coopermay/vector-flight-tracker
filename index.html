@@ -1349,21 +1349,21 @@ async function poll() {
 let airportsP = null, apts = [], aptBy = {}, ffRun = 0;
 const plain = s => s.normalize("NFD").replace(/[\u0300-\u036f.]/g, "").toLowerCase().replaceAll("ø", "o").replaceAll("ł", "l"); // "São Paulo" → "sao paulo", "St. Louis" → "st louis"
 const loadAirports = () => airportsP ??= getJson("/airports").then(list => {
-  apts = list.map(([icao, iata, location, name, country, lat, lon]) => ({ icao, iata, location, name, country, lat, lon }));
+  apts = list.map(([icao, iata, location, name, country, lat, lon, people]) => ({ icao, iata, location, name, country, lat, lon, people }));
   aptBy = Object.fromEntries(apts.map(a => [a.icao, a]));
 }).catch(e => { airportsP = null; throw e; });
-// what someone typed → airports: "ATL", "Orlando (MCO)", "Orlando" (every airport there), "Norfolk, VA" or part of a name ("Dulles")
+// what someone typed → airports, busiest first (the server's order): "ATL", "Orlando (MCO)", "Orlando" (every airport there), "Norfolk, VA" or part of a name ("Dulles")
 function places(text, list = apts) {
   const code = text.match(/\((\w{3})\)\s*$/)?.[1], t = plain(code ?? text.split(",")[0]).trim().replace(/^washington dc$/, "washington");
   if (!t) return [];
   const by = f => list.filter(f), city = code ? [] : by(a => plain(a.location) === t);
-  if (city.length) return city.slice(0, 12); // the server takes 12 airports a side
+  if (city.length) return by(a => plain(a.location) === t || plain(a.location).split(/ ?[-/] ?/).includes(t)).slice(0, 12); // "Dallas" is also "Dallas-Fort Worth"; the server takes 12 a side
   const exact = by(a => a.iata.toLowerCase() === t || a.icao.toLowerCase() === t);
   return exact.length || t.length < 3 ? exact : by(a => plain(`${a.location} ${a.name}`).includes(t)).slice(0, 12);
 }
-{ const l = [["KMCO", "MCO", "Orlando", "Orlando International"], ["KSFB", "SFB", "Orlando", "Orlando Sanford"], ["KIAD", "IAD", "Washington", "Washington Dulles"], ["SBGR", "GRU", "São Paulo", "Guarulhos"]].map(([icao, iata, location, name]) => ({ icao, iata, location, name }));
+{ const l = [["KMCO", "MCO", "Orlando", "Orlando International"], ["KSFB", "SFB", "Orlando", "Orlando Sanford"], ["KIAD", "IAD", "Washington", "Washington Dulles"], ["SBGR", "GRU", "São Paulo", "Guarulhos"], ["KDFW", "DFW", "Dallas-Fort Worth", "Dallas Fort Worth"], ["KDAL", "DAL", "Dallas", "Love Field"]].map(([icao, iata, location, name]) => ({ icao, iata, location, name }));
   const got = t => places(t, l).map(a => a.iata).join();
-  console.assert(got("orlando, FL") === "MCO,SFB" && got("Orlando (SFB)") === "SFB" && got("mco") === "MCO" && got("dulles") === "IAD" && got("Washington DC") === "IAD" && got("sao paulo") === "GRU" && got(" ") === "" && got("zz") === "", "places: city, code or part of a name"); }
+  console.assert(got("orlando, FL") === "MCO,SFB" && got("Orlando (SFB)") === "SFB" && got("mco") === "MCO" && got("dulles") === "IAD" && got("Washington DC") === "IAD" && got("sao paulo") === "GRU" && got(" ") === "" && got("zz") === "" && got("dallas") === "DFW,DAL", "places: city, code or part of a name"); }
 function nearestTime(hhmm, now = Date.now()) { // "00:30" → that time today, yesterday or tomorrow, whichever is closest to now
   const [h, m] = hhmm.split(":"), d = new Date(now); d.setHours(h, m, 0, 0);
   const off = d - now; if (Math.abs(off) > 432e5) d.setDate(d.getDate() - Math.sign(off));
@@ -1429,8 +1429,9 @@ function showPanel(open) { // "ff" (flight finder), "pf" (plane types) or null
   if (open === "pf") $("pfModel").value ? showFleet() : $("pfMaker").focus();
 }
 for (const id of PANELS) $(id + "Open").onclick = () => showPanel($(id).hidden ? id : null);
+const compact = new Intl.NumberFormat("en", { notation: "compact" }).format; // 83900000 → "84M"
 for (const id of ["ffFrom", "ffTo"]) $(id).oninput = e => // only the matches: the browser freezes for 20 s on a list of all 3,700
-  $("apts").replaceChildren(...places(e.target.value).map(a => new Option(`${a.name}, ${a.country}`, `${a.location} (${a.iata})`)));
+  $("apts").replaceChildren(...places(e.target.value).map(a => new Option(`${a.people ? `${compact(a.people)} passengers a year · ` : ""}${a.name}, ${a.country}`, `${a.location} (${a.iata})`)));
 $("ff").onsubmit = e => { e.preventDefault(); findFlights(); };
 
 /* =========================================================== plane types: every plane of one model that's flying */
