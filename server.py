@@ -10,6 +10,7 @@ POINT = re.compile(r"^/api/v2/point/(-?[\d.]+)/(-?[\d.]+)/(\d{1,3})$")
 WX = re.compile(r"^/wx/([A-Z0-9]{3,4})$")  # airport weather (METAR) from aviationweather.gov
 FIND = re.compile(r"^/find/(-|[A-Z0-9]{4}(?:,[A-Z0-9]{4}){0,11})/(-|[A-Z0-9]{4}(?:,[A-Z0-9]{4}){0,11})$")  # from / to, "-" = anywhere
 TYPE = re.compile(r"^/type/([A-Z0-9]{2,4}(?:,[A-Z0-9]{2,4}){0,11})$")  # every aircraft of these types that is flying
+AIRLINE = re.compile(r"^/airline/([A-Z]{3})$")  # how often an airline flies to each airport
 PAGES = {"/", "/index.html"}  # the only file served: nothing else in this folder (e.g. a .env with secrets) is reachable
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")
 # shortcut: a snapshot of Wikidata's yearly figures (Dec 2026, latest full year known), only as good as that; redo it when an airport opens or closes
@@ -27,6 +28,8 @@ def sources(path):
     # built here by answer(), not passed through from one URL
     if path == "/airports":
         return 86400, []  # built from lists that are downloaded once a day
+    if AIRLINE.match(path):
+        return 86400, []
     if TYPE.match(path) or (FIND.match(path) and path != "/find/-/-"):
         return 20, []
     return None
@@ -92,6 +95,7 @@ def take_upstream_slot(now):
 data, data_lock = {}, threading.Lock()
 
 LISTS = {"routes.csv": b"AirportCodes", "airports.csv": b"ICAO"}  # a column each must have, or it isn't the list
+MIN_FLIGHTS = 30
 MAX_ROUTES = 25000  # the busiest city, London with 8 airports, has about 23,500
 scanning = threading.Lock()  # one search at a time reads through the route list: it keeps a processor core busy
 
@@ -138,6 +142,17 @@ def routes_between(orig, dest):
                 if len(found) > MAX_ROUTES:
                     return found
     return found
+
+def airline(code):
+    """{"KATL": 312}: at how many of its flight numbers' stops an airline uses each airport; empty for one with few in the list,
+    such as private jet operators: too little to guess a destination from"""
+    rows, stops, i, n = dataset("routes.csv"), collections.Counter(), 0, 0
+    while (i := rows.find(b"\n" + code.encode(), i)) >= 0:
+        end = rows.find(b"\n", i + 1)
+        end = len(rows) if end < 0 else end
+        stops.update(rows[i + 1:end].decode("utf-8", "replace").strip().split(",")[-1].split("-"))
+        i, n = end, n + 1
+    return stops if n >= MIN_FLIGHTS else {}
 
 def wait_turn(kind):
     """wait for a turn instead of failing: a search runs once, not every few seconds. One a second, so flight polls always have a slot."""
@@ -191,6 +206,9 @@ def answer(path, urls):
     try:
         if path == "/airports":
             return airports(), 200
+        if m := AIRLINE.match(path):
+            with scanning:
+                return json.dumps(airline(m[1])).encode(), 200
         if m := TYPE.match(path):
             return flying(m[1])
         if m := FIND.match(path):
@@ -202,7 +220,7 @@ def answer(path, urls):
         print(f"{path[:100]}: {e!r}", flush=True)
         return None, 502
 
-QUEUES = ("/find/", "/type/"), ("/wx/",)
+QUEUES = ("/find/", "/type/", "/airline/"), ("/wx/",)
 
 def shared(path, ttl, urls):
     """(gzipped body, status, what went wrong) from the cache, from the same request already running, or from upstream.
@@ -272,7 +290,7 @@ class H(http.server.BaseHTTPRequestHandler):
         path = "/".join(",".join(sorted(set(p.split(",")))) for p in self.path.split("/"))  # A,B and B,A are one search
         src = sources(path)
         if src is None:
-            return self.send_error(400 if path.startswith(("/api/", "/wx/", "/find/", "/type/")) else 404)
+            return self.send_error(400 if path.startswith(("/api/", "/wx/", "/find/", "/type/", "/airline/")) else 404)
         gz, code, why = shared(path, *src)
         self.reply(gz) if code == 200 else self.send_error(code, why)
 

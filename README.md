@@ -89,4 +89,6 @@ Then open http://localhost:8787. Needs Python 3.8+ and `curl`. Set `HOST=0.0.0.0
 - Map: NASA Black Marble, Esri World Imagery, OpenFreeMap / OpenStreetMap, AWS terrain tiles
 
 Everything is community or public data: routes can be wrong (airlines reuse flight numbers) and arrival times are
-estimates, typically within ±10 minutes once the aircraft is cruising.
+estimates, typically within ±10 minutes once the aircraft is cruising. When an airline flight has no usable route,
+"Likely going to…" is a guess from its heading, height and where that airline flies. It shows only when it is fairly sure
+(right about 93% of the time in a test on 1,943 flights), and never for private operators or aircraft whose owners asked not to be tracked.

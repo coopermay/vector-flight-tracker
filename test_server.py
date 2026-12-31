@@ -54,6 +54,9 @@ assert code == 200 and json.loads(body) == {"routes": {"DAL1336": "KATL-KORF-KAT
 assert len(calls) == 1 and calls[0].endswith("/callsign/DAL1336,FFT3071"), calls  # one request for all; the route list isn't downloaded again
 assert json.loads(get("/airports")[1]) == [["KATL", "ATL", "Atlanta", "Atlanta Airport", "US", 33.64, -84.43, 106000000],
     ["KORF", "ORF", "Norfolk", "Norfolk International Airport", "US", 36.89, -76.2, 4890000]]  # busiest first
+server.MIN_FLIGHTS = 2
+assert json.loads(get("/airline/DAL")[1]) == {"KATL": 3, "KORF": 2}  # how often it uses each airport
+assert server.airline("ZZZ") == {} and get("/airline/DAL;x")[0] == 400
 assert get("/find/-/-")[0] == 400 and get("/find/KORF/x;y")[0] == 400
 
 # planes of one type: only those in the air with a position, and only the fields the page uses
