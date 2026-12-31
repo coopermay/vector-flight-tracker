@@ -650,7 +650,7 @@ const threeLayer = {
     three.renderer.autoClear = false;
     three.scene = new THREE.Scene(); three.cam = new THREE.Camera();
     three.sky = new THREE.HemisphereLight(0xcfe3ff, 0x0b1222, 1.6); three.sun = new THREE.DirectionalLight(0xffffff, 1.6);
-    three.sun.position.set(-.4, .6, 1); three.scene.add(three.sky, three.sun);
+    three.sun.position.set(-.4, .6, 1); three.sky.position.set(0, 0, 1); three.scene.add(three.sky, three.sun);
     three.plane = new THREE.Group(); three.plane.rotation.order = "ZXY"; three.scene.add(three.plane);
     three.shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: shadowTex(), color: 0, transparent: true, depthWrite: false }));
     three.shadow.visible = false; three.scene.add(three.shadow);
@@ -681,7 +681,11 @@ const threeLayer = {
     // the map repeats sideways; draw in the copy the camera is in (they differ when a flight crosses the 180° line)
     const copy = Math.round((map.getCenter().lng + 180) / 360 - three.origin.x);
     const l = new THREE.Matrix4().makeTranslation(three.origin.x + copy, three.origin.y, 0).scale(new THREE.Vector3(three.ms0, -three.ms0, three.ms0));
-    three.cam.projectionMatrix = m.multiply(l);
+    m.multiply(l);
+    // the map's matrix holds the camera's position too: take it out, or reflections are worked out as if seen from the middle of the route
+    const eye = new THREE.Vector4(0, 0, 1, 0).applyMatrix4(m.clone().invert());
+    three.cam.position.set(eye.x, eye.y, eye.z).divideScalar(eye.w);
+    three.cam.projectionMatrix = m.multiply(l.makeTranslation(three.cam.position));
     three.renderer.resetState();
     three.renderer.render(three.scene, three.cam);
   },
@@ -902,6 +906,9 @@ console.assert([["B738", "narrow"], ["A21N", "narrow"], ["A388", "quad"], ["B748
 const hexCss = c => "#" + c.toString(16).padStart(6, "0"), canvas = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h });
 const tex = cv => Object.assign(new THREE.CanvasTexture(cv), { colorSpace: THREE.SRGBColorSpace, anisotropy: 8 });
 let ENV, GLOW, FAN, SPHERE, BOX;
+// three.js takes Y as up when it looks up a reflection; here that's north and Z is up, so without this the "sky" shows as a pale bubble on the nose
+{ const c = THREE.ShaderChunk, y = "reflectVec.x, reflectVec.yz"; console.assert(c.envmap_fragment.includes(y), "three.js changed how it looks up reflections");
+  c.envmap_fragment = c.envmap_fragment.replace(y, "reflectVec.x, reflectVec.zy"); }
 // a sky-above, ground-below gradient for the paint to reflect: cheap gloss without an HDR environment
 const envTex = () => ENV ??= (() => { const cv = canvas(64, 128), x = cv.getContext("2d"), g = x.createLinearGradient(0, 0, 0, 128);
   [[0, "#7fa8e0"], [.46, "#e4eefc"], [.52, "#5a6270"], [1, "#161a22"]].forEach(([s, c]) => g.addColorStop(s, c)); x.fillStyle = g; x.fillRect(0, 0, 64, 128);
@@ -2126,11 +2133,12 @@ function frame(t) {
   let conNew = false;
   if (S.disp && S.fix && !S.fix.onGround && S.disp.alt > 26000 && t - (S.conT ?? 0) > 250) { S.con.push({ lat: S.disp.lat, lon: S.disp.lon, alt: S.disp.alt, t }); S.conT = t; conNew = true; }
   while (S.con.length && t - S.con[0].t > 60000) { S.con.shift(); conNew = true; }
-  // aircraft pose and size: a constant on-screen size when zoomed out, blending to its real size at airport zoom
+  // aircraft pose and size: a set on-screen size, blending to its real size at airport zoom
   if (three.plane && S.disp) {
     // in chase/orbit the map's zoom is for the ground far below; the aircraft's on-screen scale is S.view.zoom
     const z = S.cam === "chase" || S.cam === "orbit" ? S.view.zoom : map.getZoom(), p = toLocal(S.disp.lat, S.disp.lon, S.disp.alt), mpp = 1 / (512 * 2 ** z * three.ms0); // 3D units per screen pixel
-    const px = S.cam === "chase" || S.cam === "orbit" ? Math.min(innerWidth * .5, innerHeight * .34) : 54; // on-screen length
+    // on-screen length: zooming out past the view's usual distance shrinks it with the map, or it ends up covering whole states
+    const px = S.cam === "chase" || S.cam === "orbit" ? Math.max(80, Math.min(innerWidth * .5, innerHeight * .34) * Math.min(1, 2 ** (z - FOLLOW[S.cam].zoom))) : 54;
     const look = aircraftFor(S.fix?.raw ?? {}), ud = dress(look, S.cs);
     // real length / the model's, in 3D units, which are metres at the route's middle: the map stretches with latitude
     const trueSc = look.len / ud.len * Math.cos(rad(three.oLat)) / Math.cos(rad(S.disp.lat));
