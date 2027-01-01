@@ -11,10 +11,11 @@ WX = re.compile(r"^/wx/([A-Z0-9]{3,4})$")  # airport weather (METAR) from aviati
 FIND = re.compile(r"^/find/(-|[A-Z0-9]{4}(?:,[A-Z0-9]{4}){0,11})/(-|[A-Z0-9]{4}(?:,[A-Z0-9]{4}){0,11})$")  # from / to, "-" = anywhere
 TYPE = re.compile(r"^/type/([A-Z0-9]{2,4}(?:,[A-Z0-9]{2,4}){0,11})$")  # every aircraft of these types that is flying
 AIRLINE = re.compile(r"^/airline/([A-Z]{3})$")  # how often an airline flies to each airport
-PAGES = {"/", "/index.html"}  # the only file served: nothing else in this folder (e.g. a .env with secrets) is reachable
+PAGES = {"/", "/index.html"}  # the only files served are this and the icon: nothing else in this folder (e.g. a .env with secrets) is reachable
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")
 # shortcut: a snapshot of Wikidata's yearly figures (Dec 2026, latest full year known), only as good as that; redo it when an airport opens or closes
 PASSENGERS = os.path.join(os.path.dirname(PAGE), "passengers.csv")
+ICON = os.path.join(os.path.dirname(PAGE), "apple-touch-icon.png")  # phones use it on the home screen
 
 def sources(path):
     """(seconds a response stays fresh, upstream URLs to try in order) for a page request; None if the page doesn't use it."""
@@ -284,9 +285,21 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_request(self, *a):
         pass  # every visitor polls every 3 s: a line each would fill the disk. Errors are still logged.
 
+    def static(self):
+        """answers a request for the page or its icon; False when it's for something else"""
+        path = self.path.split("?")[0]
+        if path in PAGES:
+            self.reply(page_gz(), "text/html; charset=utf-8", "no-cache")  # no-cache: browsers re-check, so updates show up
+        elif path == "/apple-touch-icon.png":
+            with open(ICON, "rb") as f:
+                self.reply(gzip.compress(f.read()), "image/png", "max-age=86400")
+        else:
+            return False
+        return True
+
     def do_GET(self):
-        if self.path.split("?")[0] in PAGES:
-            return self.reply(page_gz(), "text/html; charset=utf-8", "no-cache")  # no-cache: browsers re-check, so updates show up
+        if self.static():
+            return
         path = "/".join(",".join(sorted(set(p.split(",")))) for p in self.path.split("/"))  # A,B and B,A are one search
         src = sources(path)
         if src is None:
@@ -295,7 +308,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self.reply(gz) if code == 200 else self.send_error(code, why)
 
     def do_HEAD(self):
-        self.reply(page_gz(), "text/html; charset=utf-8", "no-cache") if self.path.split("?")[0] in PAGES else self.send_error(404)
+        self.static() or self.send_error(404)
 
     def reply(self, gz, ctype="application/json", cache_control="no-store"):
         zipped = "gzip" in self.headers.get("Accept-Encoding", "")

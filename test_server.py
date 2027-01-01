@@ -41,6 +41,8 @@ assert len(calls) == 1, calls
 code, body, h = get("/", gz=True)
 assert code == 200 and h["Content-Encoding"] == "gzip" and b"<!doctype html>" in gzip.decompress(body) and h["Cache-Control"] == "no-cache"
 assert get("/")[1].startswith(b"<!doctype html>")          # and uncompressed for clients that don't ask for gzip
+code, body, h = get("/apple-touch-icon.png")  # the home screen icon
+assert code == 200 and body.startswith(b"\x89PNG") and h["Content-Type"] == "image/png"
 assert get("/server.py")[0] == 404 and get("/.env")[0] == 404 and get("/api/v2/callsign/a;b")[0] == 400
 
 # flight finder: which flight numbers fly between two places, and where those aircraft are now
