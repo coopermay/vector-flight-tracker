@@ -4,6 +4,8 @@ Live 3D flight tracker: type a flight number (UA 782, DL 1234…) and follow the
 map, with chase, orbit and cockpit cameras, the path flown, arrival estimate, destination weather, nearby traffic,
 weather radar, the day/night line and the ISS.
 
+![Chase camera behind an airliner over New York on the satellite map, with the whole flight drawn as one line along the bottom and its altitude, speed, distance to go and arrival time under it](screenshot.jpg)
+
 Don't know the flight number? The finder under the search box lists flights by where they're coming from, where they're
 going and about when they land. It covers flights in the air now; flights that haven't left are listed without a time.
 
