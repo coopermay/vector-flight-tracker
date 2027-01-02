@@ -47,6 +47,7 @@ button { cursor: pointer }
 .lbl { font-size: 13px; color: var(--dim) }
 
 #map { position: fixed; inset: 0 }
+#map .maplibregl-canvas-container { touch-action: none } /* MapLibre drops this when its gestures are off (follow views), and the browser then takes over each swipe */
 body.live-cam #map { background: #1b3b6b } /* 3D terrain leaves a hairline gap below the sky: let sky colour show through it, not black */
 #map .maplibregl-canvas:focus-visible { outline-offset: -4px }
 /* Orbit has no 3D terrain (frame rate), so no terrain fog: this sky-colored haze hides where MapLibre stops drawing tiles */
@@ -619,8 +620,8 @@ map.once("style.load", () => {
   setRoute(null);
   boot();
 });
-for (const ev of ["dragstart", "rotatestart", "pitchstart"]) map.on(ev, e => { if (e.originalEvent && !FOLLOW[S.cam]) { pendingCam = null; setCam("free"); } });
-map.on("wheel", () => { pendingCam = null; if (S.cam === "overview") setCam("free"); });
+for (const ev of ["dragstart", "rotatestart", "pitchstart"]) map.on(ev, e => { if (e.originalEvent && !FOLLOW[S.cam]) { pendingCam = null; setCam("free", true); } });
+map.on("wheel", () => { pendingCam = null; if (S.cam === "overview") setCam("free", true); });
 
 // Puts features on a source and hides its layers while it's empty: with 3D terrain even an empty layer costs time on every tile.
 const LAYERS_OF = { fleet: ["fleet", "fleet-hit"], iss: ["iss-track"], santa: ["santa-glow", "santa"] };
@@ -2134,9 +2135,10 @@ const GESTURES = ["dragPan", "dragRotate", "scrollZoom", "touchZoomRotate", "tou
 // Follow views keep the aircraft in the middle of the map that's left above the flight line, not of the whole window.
 const PAD0 = { top: 0, bottom: 0, left: 0, right: 0 }, zone = () => innerHeight - $("ctrl").getBoundingClientRect().bottom;
 let hinted = false;
-function setCam(mode) {
+function setCam(mode, byHand) {
   if (FOLLOW[mode] && !S.disp) { note("Chase, orbit, cockpit and top views start once a flight is being tracked."); mode = "overview"; } else note("");
   S.cam = mode; press("[data-cam]", b => b.dataset.cam === mode);
+  if (byHand) return; // dragging from Overview into Free: nothing below changes, and map.stop() would end the drag itself
   map.stop(); // never swap terrain or start moving the camera mid-flyTo: MapLibre's render queue jams for good if that throws
   // In follow views the camera is re-aimed every frame, which cancels MapLibre's own gestures mid-way (that was the jerky zoom/drag).
   // So those views switch MapLibre's gestures off and use the small pointer/wheel/key controller below instead.
@@ -2189,17 +2191,20 @@ const look = (dYaw, dPitch) => {
   if (S.cam === "cockpit") S.viewT.pitch = Math.max(5, Math.min(45, S.viewT.pitch - dPitch)); // look-down angle: dragging down looks down
   else if (S.cam !== "top") S.viewT.pitch = Math.max(0, Math.min(80, S.viewT.pitch + dPitch));
 };
-pane.addEventListener("pointerdown", e => { if (!FOLLOW[S.cam] || e.target.closest(".maplibregl-marker")) return; pane.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
+pane.addEventListener("pointerdown", e => { if (e.target.closest(".maplibregl-marker")) return; if (FOLLOW[S.cam]) pane.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
 pane.addEventListener("pointermove", e => {
-  const p = ptrs.get(e.pointerId); if (!p || !FOLLOW[S.cam]) return;
+  const p = ptrs.get(e.pointerId); if (!p) return;
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (!FOLLOW[S.cam]) return; // MapLibre's own gestures move the map there
   if (ptrs.size === 1) look(-(e.clientX - p.x) * .3, -(e.clientY - p.y) * .2);
-  else { // two fingers: pinch distance change → zoom
+  else { // two fingers: pinch distance change → zoom, twist → turn
     const o = [...ptrs].find(([id]) => id !== e.pointerId)[1], before = Math.hypot(p.x - o.x, p.y - o.y), after = Math.hypot(e.clientX - o.x, e.clientY - o.y);
     if (before > 0 && after > 0) S.viewT.zoom = clampZ(S.viewT.zoom + Math.log2(after / before));
+    const ang = q => deg(Math.atan2(q.y - o.y, q.x - o.x));
+    look(-angDiff(ang(p), ang({ x: e.clientX, y: e.clientY })), 0);
   }
-  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
 });
-for (const ev of ["pointerup", "pointercancel"]) pane.addEventListener(ev, e => ptrs.delete(e.pointerId));
+for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, e => ptrs.delete(e.pointerId));
 pane.addEventListener("pointerdown", () => { if (ex.on && S.disp) scheduleNext(EXPLORE_MS); }); // looking around: give this flight a full 45 s
 pane.addEventListener("wheel", e => {
   if (!FOLLOW[S.cam]) return;
@@ -2254,7 +2259,7 @@ function frame(t) {
       const G = new maplibregl.MercatorCoordinate(P.x + Math.sin(b) * Math.sin(pt) * past, P.y - Math.cos(b) * Math.sin(pt) * past, 0);
       map.jumpTo({ center: G.toLngLat(), elevation: (P.z - past * Math.cos(pt)) / G.meterInMercatorCoordinateUnits(), zoom: S.view.zoom - Math.log2(1 + past / toPlane), pitch, bearing: brg, padding });
     }
-  } else if (!S.cs && S.cam === "overview" && !REDUCED && !map.isMoving()) map.setBearing(map.getBearing() + dt * 1.5); // slow drift while idle
+  } else if (!S.cs && S.cam === "overview" && !REDUCED && !ptrs.size && !map.isMoving()) map.setBearing(map.getBearing() + dt * 1.5); // slow drift while idle; not under a finger, or it cancels the swipe before it starts
 
   // contrail: real ones form at cruise altitudes (above ~26,000 ft); sample the shown position 4 times a second
   let conNew = false;
