@@ -218,7 +218,7 @@ def answer(path, urls):
             wait_turn("weather")
         return first_ok(urls)
     except Exception as e:  # whatever a source sent or didn't: the visitor gets an answer, and nothing is cached
-        print(f"{path[:100]}: {e!r}", flush=True)
+        print(f"{'/api/v2/point' if POINT.match(path) else path[:100]}: {e!r}", flush=True)  # a point can be where a visitor is: not in the log
         return None, 502
 
 QUEUES = ("/find/", "/type/", "/airline/"), ("/wx/",)

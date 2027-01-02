@@ -76,9 +76,10 @@ body.cockpit #scrim { background: linear-gradient(to bottom, rgba(12,20,32,.88),
 
 #tools { flex: none; display: grid; justify-items: end; gap: 8px }
 .bar { display: flex; gap: 10px }
-.pill { height: 44px; border: 0; border-radius: 22px; padding: 0 18px; background: var(--panel); font-weight: 500; white-space: nowrap }
-.pill:hover { background: #22324a }
-.pill.on, .pill[aria-expanded=true] { background: var(--accent); color: var(--ink) }
+#tabs { display: flex; height: 44px; padding: 2px; border-radius: 22px; background: var(--panel) }
+#tabs button { border: 0; border-radius: 20px; padding: 0 16px; background: none; font-weight: 500; white-space: nowrap }
+#tabs button:hover { background: #22324a }
+#tabs button:is(.on, [aria-expanded=true]) { background: var(--accent); color: var(--ink) }
 #f { display: flex; align-items: center; height: 44px; border-radius: 22px; background: var(--panel) }
 #f:focus-within { outline: 2px solid var(--accent) }
 #f label { padding-left: 18px; color: var(--dim) }
@@ -88,7 +89,7 @@ body.cockpit #scrim { background: linear-gradient(to bottom, rgba(12,20,32,.88),
 #f button:hover { background: #3a4e6c }
 #note { max-width: 420px; padding: 8px 14px; border-radius: 8px; background: var(--panel); color: var(--alert); font-size: 14px }
 
-/* flight finder and plane types */
+/* near me, flight finder and plane types */
 #panel { width: 400px; max-height: calc(100vh - 190px); display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 8px; background: rgba(12,20,32,.95) }
 body.tracking #panel { max-height: calc(100vh - 150px - var(--zone)) }
 @media (min-width: 1300px) { body.tracking #panel { max-height: calc(100vh - 86px - var(--zone)) } } /* wide enough to pass beside the camera buttons */
@@ -97,12 +98,14 @@ body.tracking #panel { max-height: calc(100vh - 150px - var(--zone)) }
 .fform label { display: grid; gap: 3px }
 .fform :is(input, select) { width: 100%; min-width: 0; height: 40px; border: 1px solid var(--rule); border-radius: 4px; background: #131e2e; padding: 0 10px }
 .fform button { height: 40px; border: 0; border-radius: 4px; background: var(--accent); color: var(--ink); font-weight: 600 }
+#nm { grid-template-columns: minmax(0, 1fr) auto } #nm button { padding: 0 24px }
 .fmsg { color: var(--dim); font-size: 14px }
 .fmsg:empty { display: none }
 .flist { overflow-y: auto; min-height: 0; display: grid; align-content: start; overscroll-behavior: contain }
 .flist:empty { display: none }
 .flist > button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; text-align: left; background: none; border: 0; border-top: 1px solid var(--rule); padding: 9px 6px }
-.flist button:hover { background: #22324a }
+.flist button:enabled:hover { background: #22324a }
+.flist button:disabled { cursor: default }
 .flist button:focus-visible { outline-offset: -2px }
 .flist b { font-weight: 600; font-size: 16px }
 .flist b + b { text-align: right }
@@ -177,6 +180,7 @@ body.cockpit #layers, body.cockpit #hint { bottom: auto; top: calc(100% + 8px) }
 .iss span { font: 500 12px var(--f-ui); background: var(--panel); padding: 2px 7px; border-radius: 4px; white-space: nowrap }
 .apt { display: grid; justify-items: center; gap: 4px; pointer-events: none }
 .apt i { width: 12px; height: 12px; border: 2px solid var(--magenta); transform: rotate(45deg); background: var(--ink); box-shadow: 0 0 12px var(--magenta) }
+.you i { border-color: #fff; border-radius: 50%; box-shadow: 0 0 12px #fff } .apt.you b { color: #fff }
 .apt b { font: 600 14px var(--f-ui); background: var(--panel); padding: 2px 7px; border-radius: 4px; color: #ff9aea }
 /* the map's credits: its sources require them to stay readable */
 .maplibregl-ctrl-bottom-right { position: fixed !important; z-index: 4 !important; bottom: calc(var(--zone) + 6px + env(safe-area-inset-bottom, 0px)); right: calc(var(--edge) - 10px) }
@@ -192,7 +196,7 @@ body.cockpit .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib { max-width: 
   .maplibregl-ctrl-bottom-right { bottom: calc(var(--zone) + 62px + env(safe-area-inset-bottom, 0px)) } .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib { max-width: none }
   body.cockpit .maplibregl-ctrl-bottom-right { bottom: 6px } }
 @media (max-width: 1040px) { body.cockpit #ctrl { left: auto; right: var(--edge); transform: none } body.cockpit #who { max-width: 340px }
-  #reads .p2, #foot #ids { display: none } #who { max-width: 340px } .bar { gap: 6px } .pill { padding: 0 13px } #f label { display: none } }
+  #reads .p2, #foot #ids { display: none } #who { max-width: 340px } .bar { gap: 6px } #tabs button { padding: 0 12px } #f label { display: none } }
 @media (max-height: 760px) { :root { --line: 104px; --zone: 216px } #top { top: 18px } #row > div > b { font-size: 36px } }
 
 /* portrait: the flight goes under the buttons, and in Cockpit the camera buttons sit just above the instruments */
@@ -206,7 +210,7 @@ body.cockpit .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib { max-width: 
   #top { top: calc(10px + env(safe-area-inset-top, 0px)); gap: 12px }
   #title { font-size: 30px } #sub { font-size: 15px }
   #tools { justify-items: stretch }
-  .bar { flex-wrap: wrap } .bar .pill { flex: 1; padding: 0 8px; height: 40px }
+  .bar { flex-wrap: wrap } #tabs { flex: 1 0 100% } #tabs button { flex: 1 1 auto; padding: 0 4px }
   #f { flex: 1 0 100% } #f label { display: block } #q { flex: 1; width: 0 } #q, .fform :is(input, select) { font-size: 16px } /* under 16px, iPhones zoom the page in when the box is tapped */
   #note { max-width: none }
   body #panel, body.tracking #panel { width: auto; max-height: 52vh; max-height: 52dvh }
@@ -229,7 +233,7 @@ body.cockpit .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib { max-width: 
   :root { --line: 0px; --zone: 66px; --edge: 16px }
   #prof, #foot { display: none } #row { margin-top: 0 } #row > div > b { font-size: 30px } #row > div > span { font-size: 13px } #reads dd { font-size: 21px } #reads dt { font-size: 13px }
   #top { top: 10px } #title { font-size: 26px } #sub { font-size: 14px } #who, body.cockpit #who { max-width: 290px } #top { gap: 12px } #q { width: 84px } .ex-btns { gap: 10px } #explore { padding: 8px 12px; margin-top: 4px; gap: 3px } #exText { font-size: 14px } .ex-bar { display: none }
-  .pill, #f, #q { height: 40px } #ctrl > button { height: 40px; font-size: 14px; padding: 3px 9px 0 } #ctrl { bottom: calc(var(--zone) + 6px) }
+  #tabs, #f, #q { height: 40px } #ctrl > button { height: 40px; font-size: 14px; padding: 3px 9px 0 } #ctrl { bottom: calc(var(--zone) + 6px) }
   #panel, body.tracking #panel { max-height: calc(100vh - 70px) } body.finding #ctrl { display: none } body.finding.tracking #flight { display: none }
   .maplibregl-ctrl-bottom-right { bottom: calc(var(--zone) + 56px) } body.cockpit #ctrl { top: auto; bottom: 8px; left: 50%; right: auto; transform: translateX(-50%) } body.cockpit #layers { top: auto; bottom: calc(100% + 8px) }
   #layers { max-height: calc(100vh - 180px); overflow-y: auto } #hint { display: none }
@@ -299,12 +303,21 @@ body.cockpit .maplibregl-ctrl-bottom-right .maplibregl-ctrl-attrib { max-width: 
   <div id="tools">
     <div class="bar">
       <form id="f"><label for="q">Flight</label><input id="q" placeholder="UA 782" autocomplete="off" spellcheck="false"><button>Track</button></form>
-      <button class="pill" id="ffOpen" type="button" aria-expanded="false" aria-controls="panel">Find by route</button>
-      <button class="pill" id="pfOpen" type="button" aria-expanded="false" aria-controls="panel">Plane types</button>
-      <button class="pill" id="exStart" type="button" aria-pressed="false">Explore</button>
+      <div id="tabs" role="group" aria-label="Other ways to find a flight">
+        <button id="nmOpen" type="button" aria-expanded="false" aria-controls="panel">Near me</button>
+        <button id="ffOpen" type="button" aria-expanded="false" aria-controls="panel">By route</button>
+        <button id="pfOpen" type="button" aria-expanded="false" aria-controls="panel">By type</button>
+        <button id="exStart" type="button" aria-pressed="false">Explore</button>
+      </div>
     </div>
     <div id="note" role="alert" hidden></div>
     <div id="panel" hidden>
+      <form class="fform" id="nm" hidden>
+        <label><span class="lbl">Planes around</span><input id="nmPlace" list="apts" placeholder="My location" autocomplete="off" spellcheck="false"></label>
+        <button>Look</button>
+      </form>
+      <div class="fmsg" id="nmMsg" role="status" hidden></div>
+      <div class="flist" id="nmList" hidden></div>
       <form class="fform" id="ff" hidden>
         <label><span class="lbl">From</span><input id="ffFrom" list="apts" placeholder="City or code" autocomplete="off" spellcheck="false"></label>
         <label><span class="lbl">To</span><input id="ffTo" list="apts" placeholder="City or code" autocomplete="off" spellcheck="false"></label>
@@ -426,6 +439,8 @@ const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).
 const C = { magenta: css("--magenta"), green: css("--green"), accent: css("--accent"), alert: css("--alert"), text: css("--text"), dim: css("--dim") };
 
 const R_NM = 3440.065, rad = x => x * Math.PI / 180, deg = x => x * 180 / Math.PI;
+const MI = 1.15078; // miles in a nautical mile
+const compass = d => ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"][Math.round(d / 45) % 8];
 function dist(a, b) {
   const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
@@ -575,15 +590,16 @@ map.once("style.load", () => {
       "text-field": ["step", ["zoom"], "", 6, ["get", "cs"]], "text-font": ["Noto Sans Regular"], "text-size": 9, "text-offset": [0, 1.4], "text-letter-spacing": .1 },
     paint: { "icon-color": ["interpolate", ["linear"], ["get", "alt"], 0, "#2a7f99", 40000, "#bff4ff"], "icon-opacity": .75,
       "text-color": "rgba(200,230,255,.65)", "text-halo-color": "#02040a", "text-halo-width": 1 } });
-  // every plane of one type, from "Browse plane types": amber, and each one can be clicked
+  // every plane of one type, from "By type", or near you: amber, and each one can be clicked
   // Every line, fill or raster layer goes below "cities": with 3D terrain, one placed between labels makes MapLibre repaint
   // the ground on every frame (it took chase view from ~45 to ~15 frames a second).
   map.addSource("fleet", { type: "geojson", data: fc() });
+  map.addLayer({ id: "fleet-hit", type: "circle", source: "fleet", // a target big enough for a finger; up close it's also a dark backing, as city lights are amber too
+    paint: { "circle-radius": 13, "circle-color": "#0c1420", "circle-opacity": ["interpolate", ["linear"], ["zoom"], 6, .01, 8, .85] } });
   map.addLayer({ id: "fleet", type: "symbol", source: "fleet",
     layout: { "icon-image": "ac", "icon-size": ["interpolate", ["linear"], ["zoom"], 1, .5, 6, .95], "icon-rotate": ["get", "track"], "icon-rotation-alignment": "map", "icon-allow-overlap": true,
-      "text-field": ["step", ["zoom"], "", 5, ["get", "cs"]], "text-font": ["Noto Sans Regular"], "text-size": 10, "text-offset": [0, 1.5], "text-optional": true },
+      "text-field": ["step", ["zoom"], "", 5, ["get", "cs"]], "text-font": ["Noto Sans Regular"], "text-size": ["interpolate", ["linear"], ["zoom"], 6, 10, 9, 12], "text-offset": [0, 1.5], "text-optional": true },
     paint: { "icon-color": C.accent, "text-color": "#ffe2ad", "text-halo-color": "#02040a", "text-halo-width": 1.2 } });
-  map.addLayer({ id: "fleet-hit", type: "circle", source: "fleet", paint: { "circle-radius": 13, "circle-opacity": .01 } }); // a target big enough for a finger
   map.on("click", "fleet-hit", e => { const f = e.features.find(f => VALID.test(f.properties.cs)); if (f) go(f.properties.cs, true); });
   for (const [ev, c] of [["mouseenter", "pointer"], ["mouseleave", ""]]) map.on(ev, "fleet-hit", () => map.getCanvas().style.cursor = c);
   map.addSource("sun", { type: "geojson", data: nightGeo(new Date()) });
@@ -1478,21 +1494,22 @@ async function findFlights() {
     say(`${flying || "None"} in the air now${rows.length > shown.length ? `, showing the ${shown.length} ${time ? "closest to your time" : "landing soonest"}` : flying > 1 ? time ? ", closest to your time first" : ", landing soonest first" : ""}.`);
   } catch (e) { say(`The search didn't work: ${e.message}.`); }
 }
-const PANELS = ["ff", "pf"];
-function showPanel(open) { // "ff" (flight finder), "pf" (plane types) or null
+const PANELS = ["nm", "ff", "pf"];
+function showPanel(open) { // "nm" (near me), "ff" (flight finder), "pf" (plane types) or null
   document.body.classList.toggle("finding", !!open); $("panel").hidden = !open;
   for (const id of PANELS) {
     $(id + "Open").setAttribute("aria-expanded", id === open);
     for (const part of [id, id + "Msg", id + "List"]) $(part).hidden = id !== open;
   }
-  clearInterval(fleetTimer); fleetRun++; setFleet([]);
+  clearInterval(fleetTimer); fleetRun++; setFleet([]); youMark.remove();
   if (open) { stopExplore(); note(""); } // the tour would keep moving the map
+  if (open === "nm") showNear();
   if (open === "ff") { loadAirports().catch(() => {}); $("ffFrom").focus(); } // if this fails, Find tries again and says why
   if (open === "pf") $("pfModel").value ? showFleet() : $("pfMaker").focus();
 }
 for (const id of PANELS) $(id + "Open").onclick = () => showPanel($(id).hidden ? id : null);
 const compact = new Intl.NumberFormat("en", { notation: "compact" }).format; // 83900000 → "84M"
-for (const id of ["ffFrom", "ffTo"]) $(id).oninput = e => // only the matches: the browser freezes for 20 s on a list of all 3,700
+for (const id of ["ffFrom", "ffTo", "nmPlace"]) $(id).oninput = e => // only the matches: the browser freezes for 20 s on a list of all 3,700
   $("apts").replaceChildren(...places(e.target.value).map(a => new Option(`${a.people ? `${compact(a.people)} passengers a year · ` : ""}${a.name}, ${a.country}`, `${a.location} (${a.iata})`)));
 $("ff").onsubmit = e => { e.preventDefault(); findFlights(); };
 
@@ -1524,6 +1541,12 @@ const modelsOf = maker => (MAKERS[maker] ?? "").split(", ").filter(Boolean).map(
   console.assert(new Set(all).size === all.length && all.every(c => MODELS[c] || ["A3ST", "A337", "V22", "TEX2"].includes(c)), "plane types: each designator is listed once and is one we can draw"); }
 let fleetTimer = null, fleetRun = 0;
 const setFleet = list => fill("fleet", list.map(a => ({ type: "Feature", geometry: { type: "Point", coordinates: [a.lon, a.lat] }, properties: { cs: a.cs, track: a.track || 0 } })));
+function showOnMap(points, maxZoom) { // from straight above, in the part of the map the panel leaves free
+  setCam("free"); map.setPadding(PAD0);
+  const b = new maplibregl.LngLatBounds(); for (const a of points) b.extend([a.lon, a.lat]);
+  const cam = map.cameraForBounds(b, { bearing: 0, maxZoom, padding: innerHeight <= 500 ? { left: 20, right: 440, top: 50, bottom: 20 } : innerWidth > 760 ? { left: 60, right: 460, top: 110, bottom: zone() + 80 } : { left: 20, right: 20, top: innerHeight * .6, bottom: 70 } });
+  map.flyTo({ padding: PAD0, ...(cam ?? { center: [0, 25], zoom: 1.2 }), pitch: 0, bearing: 0, elevation: 0, duration: REDUCED ? 0 : 2500, essential: true });
+}
 async function showFleet(refresh = false) { // refresh: move the markers, but leave the list alone so it doesn't jump while someone reads it
   const run = refresh ? fleetRun : ++fleetRun, codes = $("pfModel").value, say = t => $("pfMsg").textContent = t;
   if (!refresh) { clearInterval(fleetTimer); setFleet([]); $("pfList").replaceChildren(); say(codes ? "Searching…" : ""); }
@@ -1539,10 +1562,7 @@ async function showFleet(refresh = false) { // refresh: move the markers, but le
     if (refresh) return;
     $("pfList").append(...shown.map(a => flightButton(a.cs, typeof a.alt_baro === "number" ? `${a.alt_baro.toLocaleString()} ft` : "—", airline(a.cs) ?? (a.r && a.r !== a.cs ? a.r : "Private or other"), a.gs ? `${Math.round(a.gs)} kt` : "")));
     if (!all.length) return;
-    setCam("free"); map.setPadding(PAD0);
-    const b = new maplibregl.LngLatBounds(); for (const a of all) b.extend([a.lon, a.lat]);
-    const cam = map.cameraForBounds(b, { bearing: 0, maxZoom: 6, padding: innerWidth > 760 ? { left: 60, right: 460, top: 110, bottom: zone() + 80 } : { left: 20, right: 20, top: innerHeight * .6, bottom: 70 } });
-    map.flyTo({ padding: PAD0, ...(cam ?? { center: [0, 25], zoom: 1.2 }), pitch: 0, bearing: 0, elevation: 0, duration: REDUCED ? 0 : 2500, essential: true });
+    showOnMap(all, 6);
   } catch (e) { if (run === fleetRun && !refresh) say(`The search didn't work: ${e.message}.`); }
 }
 $("pfMaker").append(new Option("Choose…", ""), ...Object.keys(MAKERS).map(m => new Option(m, m)));
@@ -1552,6 +1572,59 @@ $("pfMaker").onchange = () => {
 };
 $("pfModel").onchange = () => showFleet();
 $("pf").onsubmit = e => e.preventDefault();
+
+/* =========================================================== near me: what's in the sky around you, and where to look */
+const NEAR_MI = 25; // farther out, even a plane at cruising height is low in the sky
+let me = null; // { lat, lon, alt in ft, name (of a typed place) }
+const youMark = new maplibregl.Marker({ element: Object.assign(document.createElement("div"), { className: "apt you", innerHTML: "<b></b><i></i>" }), anchor: "bottom" });
+function planesAround(ac, me) { // in the air nearby, highest in the sky first
+  return ac.filter(a => a.lat != null && a.alt_baro !== "ground").map(a => {
+    const f = toFix(a), d = dist(me, f);
+    return { a, cs: (a.flight || "").trim(), mi: d * MI, dir: compass(bearing(me, f)), up: Math.atan2((f.alt - me.alt) / 6076, d) * 180 / Math.PI };
+  }).filter(p => p.mi <= NEAR_MI).sort((x, y) => y.up - x.up);
+}
+const lookAt = p => p.up >= 65 ? "Almost overhead" : `${p.mi < 1 ? "Under 1" : Math.round(p.mi)} mi ${p.dir}, ${p.up >= 35 ? "high up" : p.up >= 15 ? "partway up" : "low"}`;
+{ const at = (flight, lat, lon, alt_baro) => ({ flight, lat, lon, alt_baro }), got = planesAround([at("LOW", 40, -90.3, 5000), at("TOP", 40.02, -90, 35000), at("FAR", 41, -90, 35000), at("GND", 40, -90, "ground")], { lat: 40, lon: -90, alt: 0 });
+  console.assert(got.map(p => p.cs).join() === "TOP,LOW" && lookAt(got[0]) === "Almost overhead" && lookAt(got[1]) === "16 mi west, low", "planesAround: nearby planes in the air, highest in the sky first"); }
+const whereAmI = () => new Promise((ok, fail) => {
+  const or = why => fail(Error(`${why} Type a city or airport instead.`));
+  if (!isSecureContext || !navigator.geolocation) return or("Your location only works on an https link.");
+  navigator.geolocation.getCurrentPosition(({ coords: c }) => ok({ lat: c.latitude, lon: c.longitude, alt: (c.altitude ?? 0) * 3.281 }), // shortcut: no altitude from the phone counts as sea level, so planes look a bit too high from a mountain town
+    e => or(e.code === 1 ? "Your location is turned off for this page." : "Couldn't find your location."), { timeout: 15000, maximumAge: 60000 });
+});
+async function showNear(refresh = false) {
+  const run = refresh ? fleetRun : ++fleetRun, say = t => { if (run === fleetRun) $("nmMsg").textContent = t; }, text = $("nmPlace").value.trim(), list = $("nmList");
+  if (refresh && document.hidden) return;
+  if (!refresh) {
+    clearInterval(fleetTimer); setFleet([]); youMark.remove(); list.replaceChildren(); say(text ? "Searching…" : "Finding your location…");
+    try {
+      if (text) await loadAirports();
+      const a = text && places(text)[0];
+      if (text && !a) return say(`No airport found for “${text}”. Try the city, or its 3-letter code.`);
+      const spot = a ? { lat: a.lat, lon: a.lon, alt: 0, name: place(a) } : await whereAmI();
+      if (run !== fleetRun) return; // the panel was closed, or another place was picked
+      me = spot;
+    } catch (e) { return say(e.message); }
+    youMark.getElement().firstChild.textContent = me.name ?? "You"; youMark.setLngLat([me.lon, me.lat]).addTo(map);
+    const h = NEAR_MI / MI / 60, w = h / Math.max(.1, Math.cos(me.lat * Math.PI / 180));
+    showOnMap([{ lat: me.lat - h, lon: me.lon - w }, { lat: me.lat + h, lon: me.lon + w }], 10);
+    say("Searching…"); fleetTimer = setInterval(() => showNear(true), 22000); // the server keeps an answer for 20 s: sooner would get the same one back
+  }
+  try {
+    // only a rounded position (about half a mile) leaves the phone; distances and directions are worked out here
+    const j = await api(`point/${me.lat.toFixed(2)}/${me.lon.toFixed(2)}/${Math.ceil(NEAR_MI / MI) + 1}`);
+    if (run !== fleetRun) return;
+    const all = planesAround(j.ac || [], me), shown = all.slice(0, 60), top = list.scrollTop, had = document.activeElement?.closest("#nmList button")?.dataset.hex;
+    setFleet(all.map(p => ({ ...p.a, cs: p.cs })));
+    say(all.length ? `${all.length} in the air within ${NEAR_MI} miles of ${me.name ?? "you"}, highest in the sky first${all.length > shown.length ? ` (the first ${shown.length} are listed)` : ""}. Pick one to follow it.` : `Nothing in the air within ${NEAR_MI} miles of ${me.name ?? "you"} right now. Still looking.`);
+    list.replaceChildren(...shown.map(p => {
+      const ok = VALID.test(p.cs), b = flightButton(ok ? p.cs : p.a.r ?? "No flight number", typeof p.a.alt_baro === "number" ? `${p.a.alt_baro.toLocaleString()} ft` : "—", typeName(p.a), lookAt(p));
+      b.disabled = !ok; b.dataset.hex = p.a.hex; return b; // live data is looked up by flight number, so one without can't be followed
+    }));
+    list.scrollTop = top; if (had) [...list.children].find(b => b.dataset.hex === had)?.focus({ preventScroll: true });
+  } catch (e) { if (run === fleetRun && !list.children.length) say(`${e.rateLimited ? "The flight data service is busy" : `The search didn't work: ${e.message}`}. Trying again in 20 seconds.`); }
+}
+$("nm").onsubmit = e => { e.preventDefault(); $("nmPlace").blur(); showNear(); };
 
 /* =========================================================== explore: with nothing tracked, tour interesting live flights */
 // Busy skies with good receiver coverage. Gander and Shannon catch North Atlantic traffic before it leaves radio range.
@@ -1686,7 +1759,6 @@ $("exFollow").onclick = () => { // keep this flight: it becomes an ordinary trac
 /* =========================================================== readings */
 const fmtTime = t => t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const fmtDur = ms => { const m = Math.max(0, Math.round(ms / 60e3)); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`; };
-const MI = 1.15078; // miles in a nautical mile
 const knots = f => f.raw.gs == null ? "—" : Math.round(f.gs); // ground speed is sometimes missing, which isn't 0
 function setPhase(txt, color, blink) { const p = $("phase"); p.hidden = !txt; p.textContent = txt; p.style.color = color; p.classList.toggle("blink", !!blink && !REDUCED); }
 function clearReadings() {
@@ -1763,7 +1835,6 @@ async function loadWx(icao) {
     $("wxLine").title = m.rawOb ?? "";
   } catch { if (icao === wxIcao && S.route) { $("wxTemp").textContent = "—"; $("wxSky").textContent = ""; $("wxLine").textContent = `No weather report from ${S.route.d.iata} right now`; } }
 }
-const compass = d => ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"][Math.round(d / 45) % 8];
 
 /* =========================================================== the flight line: altitude along the route, or over time when the route isn't known */
 function drawProfile() {

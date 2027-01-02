@@ -9,7 +9,10 @@ weather radar, the day/night line and the ISS.
 Don't know the flight number? The finder under the search box lists flights by where they're coming from, where they're
 going and about when they land. It covers flights in the air now; flights that haven't left are listed without a time.
 
-"Browse plane types" shows every plane of one model that's flying, on the map and in a list: pick a maker, then a model.
+"Near me" lists the planes in the sky around you and where to look for each one. It needs your location, which browsers
+only share on an `https://` link (or type a city or airport); only a position rounded to about half a mile is sent, and it isn't saved.
+
+"By type" shows every plane of one model that's flying, on the map and in a list: pick a maker, then a model.
 
 It is one page (`index.html`) plus a small Python server (`server.py`). The server is needed because the live flight
 data sources don't allow browsers to call them directly; it also shares and caps requests so a public page stays inside
